@@ -1,7 +1,6 @@
-import 'dart:typed_data';
-
 import 'package:flutter/material.dart';
 import 'package:amap_map/amap_map.dart';
+import 'package:flutter/foundation.dart';
 import 'package:photo_manager/photo_manager.dart' as pm;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:x_amap_base/x_amap_base.dart';
@@ -12,9 +11,12 @@ import 'models/memory_event.dart';
 import 'models/memories_query_models.dart';
 import 'models/recommendation.dart';
 import 'models/footprint_models.dart';
+import 'screens/ai_chat_test_page.dart';
 import 'screens/event_detail_page.dart';
 import 'services/recommendation_service.dart';
 import 'services/device_album_service.dart';
+import 'services/glm_chat_service.dart';
+import 'services/memory_enrichment_service.dart';
 import 'services/track_recorder_service.dart';
 import 'theme/app_theme.dart';
 import 'utils/formatters.dart';
@@ -24,6 +26,16 @@ import 'widgets/recommendation_banner.dart';
 
 const String _amapAndroidKey = String.fromEnvironment('ALIVE_AMAP_ANDROID_KEY');
 const String _amapIosKey = String.fromEnvironment('ALIVE_AMAP_IOS_KEY');
+const String _glmApiKey = String.fromEnvironment('ALIVE_GLM_API_KEY');
+const String _debugFallbackAmapAndroidKey = '9a740b78839488ee35248a49326c8fea';
+const String _debugFallbackAmapIosKey = 'd00fa41be119e702096b6786ac6faac4';
+
+String get _resolvedAmapAndroidKey => _amapAndroidKey.isNotEmpty
+    ? _amapAndroidKey
+    : (kDebugMode ? _debugFallbackAmapAndroidKey : '');
+String get _resolvedAmapIosKey => _amapIosKey.isNotEmpty
+    ? _amapIosKey
+    : (kDebugMode ? _debugFallbackAmapIosKey : '');
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -33,6 +45,13 @@ Future<void> main() async {
     RecommendationService(),
     TrackRecorderService(),
     DeviceAlbumService(),
+    initialGlmApiKey: _glmApiKey,
+    memoryEnrichmentService: MemoryEnrichmentService(
+      gateway: GlmDirectVisionGateway(),
+    ),
+    glmChatService: GlmChatService(
+      gateway: GlmDirectChatGateway(),
+    ),
   );
   final Future<void> initializeFuture = controller.initialize();
   runApp(
@@ -79,38 +98,62 @@ class _AppLoadingPage extends StatelessWidget {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: AppTheme.background,
-      body: SafeArea(
-        child: Center(
-          child: Padding(
-            padding: const EdgeInsets.all(20),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(20),
-                  child: Image.asset(
-                    'assets/alive_loading_banner.png',
-                    fit: BoxFit.cover,
-                  ),
-                ),
-                const SizedBox(height: 18),
-                const Text(
-                  '正在整理你的回忆...',
-                  style: TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w600,
-                    color: AppTheme.textPrimary,
-                  ),
-                ),
-                const SizedBox(height: 10),
-                const SizedBox(
-                  width: 220,
-                  child: LinearProgressIndicator(minHeight: 4),
-                ),
-              ],
+      body: Stack(
+        fit: StackFit.expand,
+        children: <Widget>[
+          Image.asset(
+            'assets/alive_loading_banner.png',
+            fit: BoxFit.cover,
+          ),
+          DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: <Color>[
+                  Colors.white.withValues(alpha: 0.08),
+                  AppTheme.background.withValues(alpha: 0.55),
+                  AppTheme.background.withValues(alpha: 0.9),
+                ],
+              ),
             ),
           ),
-        ),
+          SafeArea(
+            child: Align(
+              alignment: Alignment.bottomCenter,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(24, 24, 24, 34),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    const Text(
+                      'Alive 正在整理你的回忆',
+                      style: TextStyle(
+                        fontSize: 20,
+                        fontWeight: FontWeight.w700,
+                        color: AppTheme.textPrimary,
+                        letterSpacing: 0.2,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    const Text(
+                      '马上就好，准备进入你的今日足迹',
+                      style: TextStyle(
+                        fontSize: 14,
+                        color: AppTheme.textMuted,
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(8),
+                      child: const LinearProgressIndicator(minHeight: 5),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -299,41 +342,114 @@ class _HomeShellState extends State<HomeShell> {
   }
 
   Future<void> _openSettings(BuildContext context) async {
+    final TextEditingController apiKeyController = TextEditingController();
+    bool obscure = true;
     await showModalBottomSheet<void>(
       context: context,
       showDragHandle: true,
+      isScrollControlled: true,
       builder: (BuildContext context) {
         return Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              SwitchListTile(
-                title: const Text('模拟离线模式'),
-                subtitle: const Text('用于验证云相册兼容状态。'),
-                value: widget.controller.isOffline,
-                onChanged: (bool value) {
-                  widget.controller.setOffline(value);
-                },
-              ),
-              SwitchListTile(
-                title: const Text('仅推荐本地可查看事件'),
-                subtitle: const Text('避免提示仅云端可访问的事件。'),
-                value: widget.controller.recommendLocalOnly,
-                onChanged: (bool value) {
-                  widget.controller.setRecommendLocalOnly(value);
-                },
-              ),
-              const SizedBox(height: 8),
-              const Text(
-                'Alive 本地优先：无需登录，不上传云端。',
-                style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
-              ),
-            ],
+          padding: EdgeInsets.fromLTRB(
+            16,
+            8,
+            16,
+            16 + MediaQuery.of(context).viewInsets.bottom,
+          ),
+          child: StatefulBuilder(
+            builder: (BuildContext context, StateSetter modalSetState) {
+              return Column(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  SwitchListTile(
+                    title: const Text('模拟离线模式'),
+                    subtitle: const Text('用于验证云相册兼容状态。'),
+                    value: widget.controller.isOffline,
+                    onChanged: (bool value) {
+                      widget.controller.setOffline(value);
+                    },
+                  ),
+                  SwitchListTile(
+                    title: const Text('仅推荐本地可查看事件'),
+                    subtitle: const Text('避免提示仅云端可访问的事件。'),
+                    value: widget.controller.recommendLocalOnly,
+                    onChanged: (bool value) {
+                      widget.controller.setRecommendLocalOnly(value);
+                    },
+                  ),
+                  const SizedBox(height: 6),
+                  TextField(
+                    controller: apiKeyController,
+                    obscureText: obscure,
+                    textInputAction: TextInputAction.done,
+                    decoration: InputDecoration(
+                      labelText: 'GLM API Key',
+                      hintText: widget.controller.glmApiKeyMasked,
+                      border: const OutlineInputBorder(),
+                      suffixIcon: IconButton(
+                        onPressed: () {
+                          modalSetState(() {
+                            obscure = !obscure;
+                          });
+                        },
+                        icon: Icon(
+                          obscure
+                              ? Icons.visibility_off_outlined
+                              : Icons.visibility_outlined,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton.tonal(
+                      onPressed: () {
+                        Navigator.of(context).pop();
+                        Navigator.of(this.context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) =>
+                                AiChatTestPage(controller: widget.controller),
+                          ),
+                        );
+                      },
+                      child: const Text('打开 AI 聊天测试页'),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton.tonal(
+                      onPressed: () async {
+                        final ScaffoldMessengerState messenger =
+                            ScaffoldMessenger.of(this.context);
+                        await widget.controller
+                            .setGlmApiKey(apiKeyController.text);
+                        messenger.showSnackBar(
+                          SnackBar(
+                            content: Text(widget.controller.hasGlmApiKey
+                                ? '已保存 GLM API Key。'
+                                : '已清空 GLM API Key。'),
+                          ),
+                        );
+                      },
+                      child: const Text('保存 AI Key'),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  const Text(
+                    'Alive 本地优先：无需登录，不上传云端。',
+                    style:
+                        TextStyle(fontSize: 12, color: AppTheme.textSecondary),
+                  ),
+                ],
+              );
+            },
           ),
         );
       },
     );
+    apiKeyController.dispose();
   }
 }
 
@@ -1009,14 +1125,14 @@ class _FootprintPageState extends State<FootprintPage> {
     if (_amapInitialized) {
       return;
     }
-    if (_amapAndroidKey.isEmpty && _amapIosKey.isEmpty) {
+    if (_resolvedAmapAndroidKey.isEmpty && _resolvedAmapIosKey.isEmpty) {
       return;
     }
     AMapInitializer.init(
       context,
-      apiKey: const AMapApiKey(
-        androidKey: _amapAndroidKey,
-        iosKey: _amapIosKey,
+      apiKey: AMapApiKey(
+        androidKey: _resolvedAmapAndroidKey,
+        iosKey: _resolvedAmapIosKey,
       ),
     );
     _amapInitialized = true;

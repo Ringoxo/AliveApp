@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 
@@ -8,6 +9,8 @@ import '../models/memories_query_models.dart';
 import '../models/memory_event.dart';
 import '../models/recommendation.dart';
 import '../services/device_album_service.dart';
+import '../services/glm_chat_service.dart';
+import '../services/memory_enrichment_service.dart';
 import '../services/recommendation_service.dart';
 import '../services/track_recorder_service.dart';
 
@@ -18,6 +21,9 @@ class AliveController extends ChangeNotifier {
     this._trackRecorderService,
     this._deviceAlbumService, {
     this.enableDeviceAlbumSync = true,
+    this.memoryEnrichmentService,
+    this.glmChatService,
+    this.initialGlmApiKey = '',
   });
 
   final LocalEventRepository _repository;
@@ -25,6 +31,10 @@ class AliveController extends ChangeNotifier {
   final TrackRecorderService _trackRecorderService;
   final DeviceAlbumService _deviceAlbumService;
   final bool enableDeviceAlbumSync;
+  final MemoryEnrichmentService? memoryEnrichmentService;
+  final GlmChatService? glmChatService;
+  final String initialGlmApiKey;
+  String _glmApiKey = '';
 
   bool _isInitialized = false;
   bool _isOffline = false;
@@ -51,6 +61,17 @@ class AliveController extends ChangeNotifier {
   bool get isTrackRecording => _activeTrackSession != null;
   FootprintTimeFilter get footprintTimeFilter => _footprintTimeFilter;
   TrackSession? get activeTrackSession => _activeTrackSession;
+  bool get hasGlmApiKey => _glmApiKey.trim().isNotEmpty;
+  String get glmApiKeyMasked {
+    final String value = _glmApiKey.trim();
+    if (value.isEmpty) {
+      return '未设置';
+    }
+    if (value.length <= 8) {
+      return '${value.substring(0, 2)}***';
+    }
+    return '${value.substring(0, 4)}***${value.substring(value.length - 4)}';
+  }
 
   List<MemoryEvent> get filteredFootprintEvents {
     return _events
@@ -101,6 +122,11 @@ class AliveController extends ChangeNotifier {
     _memoriesSortType = _safeCardSortType(
       _repository.loadMemoriesSort(),
     );
+    _glmApiKey = _repository.loadGlmApiKey().trim();
+    if (_glmApiKey.isEmpty && initialGlmApiKey.trim().isNotEmpty) {
+      _glmApiKey = initialGlmApiKey.trim();
+      await _repository.saveGlmApiKey(_glmApiKey);
+    }
 
     if (enableDeviceAlbumSync) {
       await syncDeviceAlbumEvents();
@@ -145,6 +171,12 @@ class AliveController extends ChangeNotifier {
   Future<void> setMemoriesSortType(CardSortType sortType) async {
     _memoriesSortType = sortType;
     await _repository.saveMemoriesSort(sortType.name);
+  }
+
+  Future<void> setGlmApiKey(String value) async {
+    _glmApiKey = value.trim();
+    await _repository.saveGlmApiKey(_glmApiKey);
+    notifyListeners();
   }
 
   CardTypeFilter _safeCardTypeFilter(String value) {
@@ -360,6 +392,42 @@ class AliveController extends ChangeNotifier {
       }
     }
     return null;
+  }
+
+  Future<String> generateMemoryNoteFromImage({
+    required MemoryEvent event,
+    required Uint8List imageBytes,
+    required String existingNote,
+    required bool enableThinking,
+  }) async {
+    final MemoryEnrichmentService? service = memoryEnrichmentService;
+    if (service == null) {
+      throw StateError('AI 服务未启用。');
+    }
+    return service.enrichMemoryEvent(
+      apiKey: _glmApiKey,
+      enableThinking: enableThinking,
+      imageBytes: imageBytes,
+      event: event,
+      existingNote: existingNote,
+    );
+  }
+
+  Future<String> sendAiChatMessage({
+    required String userPrompt,
+    required List<GlmChatMessage> history,
+    required bool enableThinking,
+  }) async {
+    final GlmChatService? service = glmChatService;
+    if (service == null) {
+      throw StateError('AI 聊天服务未启用。');
+    }
+    return service.send(
+      apiKey: _glmApiKey,
+      history: history,
+      userPrompt: userPrompt,
+      enableThinking: enableThinking,
+    );
   }
 
   void _refreshRecommendations() {

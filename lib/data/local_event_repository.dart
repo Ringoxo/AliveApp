@@ -17,6 +17,7 @@ class LocalEventRepository {
   static const String _memoriesSearchKey = 'alive.memories.search';
   static const String _memoriesFilterKey = 'alive.memories.filter';
   static const String _memoriesSortKey = 'alive.memories.sort';
+  static const String _glmApiKey = 'alive.glm.apiKey';
 
   Future<List<MemoryEvent>> loadEvents() async {
     final String? raw = _preferences.getString(_eventsKey);
@@ -73,6 +74,12 @@ class LocalEventRepository {
 
   Future<void> saveMemoriesSort(String value) async {
     await _preferences.setString(_memoriesSortKey, value);
+  }
+
+  String loadGlmApiKey() => _preferences.getString(_glmApiKey) ?? '';
+
+  Future<void> saveGlmApiKey(String value) async {
+    await _preferences.setString(_glmApiKey, value);
   }
 
   Future<List<TrackSession>> loadTrackSessions() async {

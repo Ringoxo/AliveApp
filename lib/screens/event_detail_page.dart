@@ -29,6 +29,8 @@ class _EventDetailPageState extends State<EventDetailPage> {
   late CardMode _mode;
   List<GuidePlanItem> _planItems = <GuidePlanItem>[];
   bool _isSaving = false;
+  bool _isGeneratingAi = false;
+  bool _enableAiThinking = false;
 
   @override
   void initState() {
@@ -133,16 +135,61 @@ class _EventDetailPageState extends State<EventDetailPage> {
           ],
           const SizedBox(height: 16),
           if (_mode == CardMode.memory)
-            TextField(
-              controller: _noteController,
-              maxLines: 8,
-              textInputAction: TextInputAction.newline,
-              decoration: const InputDecoration(
-                labelText: '游记 / 日记',
-                alignLabelWithHint: true,
-                hintText: '记录你想记住的片刻、心情和细节。',
-                border: OutlineInputBorder(),
-              ),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                TextField(
+                  controller: _noteController,
+                  maxLines: 8,
+                  textInputAction: TextInputAction.newline,
+                  decoration: const InputDecoration(
+                    labelText: '游记 / 日记',
+                    alignLabelWithHint: true,
+                    hintText: '记录你想记住的片刻、心情和细节。',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: <Widget>[
+                    const Text(
+                      'Thinking',
+                      style: TextStyle(
+                        color: AppTheme.textSecondary,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Switch(
+                      value: _enableAiThinking,
+                      onChanged: _isGeneratingAi
+                          ? null
+                          : (bool value) {
+                              setState(() {
+                                _enableAiThinking = value;
+                              });
+                            },
+                    ),
+                    Text(
+                      _enableAiThinking ? '已开启' : '已关闭（仅最终答案）',
+                      style: const TextStyle(color: AppTheme.textMuted),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                FilledButton.tonalIcon(
+                  onPressed:
+                      _isGeneratingAi ? null : () => _generateAiNote(current),
+                  icon: _isGeneratingAi
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.auto_awesome_rounded),
+                  label: Text(_isGeneratingAi ? 'AI 正在补全...' : 'AI 读图补全回忆'),
+                ),
+              ],
             )
           else
             _GuidePlanEditor(
@@ -220,6 +267,75 @@ class _EventDetailPageState extends State<EventDetailPage> {
       widget.event.id,
       cardMode: nextMode,
     );
+  }
+
+  Future<void> _generateAiNote(MemoryEvent event) async {
+    if (event.assetIds.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('当前事件没有可用于 AI 读图的照片。')),
+      );
+      return;
+    }
+
+    setState(() {
+      _isGeneratingAi = true;
+    });
+
+    try {
+      final Uint8List? imageBytes = await _loadFirstAssetImage(event.assetIds);
+      if (imageBytes == null) {
+        throw StateError('未读取到可分析的照片。');
+      }
+
+      final String generated =
+          await widget.controller.generateMemoryNoteFromImage(
+        event: event,
+        imageBytes: imageBytes,
+        existingNote: _noteController.text.trim(),
+        enableThinking: _enableAiThinking,
+      );
+
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _noteController.text = generated;
+        _noteController.selection = TextSelection.collapsed(
+          offset: _noteController.text.length,
+        );
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('AI 已生成回忆文案，可继续手动调整。')),
+      );
+    } catch (error) {
+      if (!mounted) {
+        return;
+      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('AI 生成失败：$error')),
+      );
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isGeneratingAi = false;
+        });
+      }
+    }
+  }
+
+  Future<Uint8List?> _loadFirstAssetImage(List<String> assetIds) async {
+    for (final String id in assetIds) {
+      final AssetEntity? asset = await AssetEntity.fromId(id);
+      if (asset == null) {
+        continue;
+      }
+      final Uint8List? data =
+          await asset.thumbnailDataWithSize(const ThumbnailSize(1280, 1280));
+      if (data != null && data.isNotEmpty) {
+        return data;
+      }
+    }
+    return null;
   }
 
   Future<void> _addGuideItem(String eventId) async {
