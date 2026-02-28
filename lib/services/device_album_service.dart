@@ -74,6 +74,9 @@ class DeviceAlbumService {
 
       final String locationName = await _resolveLocationName(
           centerLat: centerLat, centerLng: centerLng);
+      if (locationName == '未命名地点') {
+        continue;
+      }
       final String title = '$locationName回忆';
 
       events.add(
@@ -84,6 +87,10 @@ class DeviceAlbumService {
           endAt: draft.endAt,
           locationName: locationName,
           photoCount: draft.assets.length,
+          assetIds: draft.assets
+              .map((AssetEntity asset) => asset.id)
+              .where((String id) => id.isNotEmpty)
+              .toList(),
           availability: draft.hasCloud
               ? AssetAvailability.cloudOnly
               : AssetAvailability.local,

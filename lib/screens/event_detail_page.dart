@@ -1,4 +1,7 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
+import 'package:photo_manager/photo_manager.dart';
 
 import '../controllers/alive_controller.dart';
 import '../models/memory_event.dart';
@@ -62,6 +65,7 @@ class _EventDetailPageState extends State<EventDetailPage> {
         ],
       ),
       body: ListView(
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
         padding: const EdgeInsets.all(16),
         children: <Widget>[
           _StatusBanner(
@@ -123,6 +127,10 @@ class _EventDetailPageState extends State<EventDetailPage> {
             '本事件共 ${current.photoCount} 张照片',
             style: Theme.of(context).textTheme.bodySmall,
           ),
+          if (current.assetIds.isNotEmpty) ...<Widget>[
+            const SizedBox(height: 12),
+            _MemoryPhotoPreviewSection(assetIds: current.assetIds),
+          ],
           const SizedBox(height: 16),
           if (_mode == CardMode.memory)
             TextField(
@@ -586,6 +594,185 @@ class _GuidePlanEditor extends StatelessWidget {
       ],
     );
   }
+}
+
+class _MemoryPhotoPreviewSection extends StatefulWidget {
+  const _MemoryPhotoPreviewSection({required this.assetIds});
+
+  final List<String> assetIds;
+
+  @override
+  State<_MemoryPhotoPreviewSection> createState() =>
+      _MemoryPhotoPreviewSectionState();
+}
+
+class _MemoryPhotoPreviewSectionState
+    extends State<_MemoryPhotoPreviewSection> {
+  late Future<List<_AssetPreview>> _futurePreviews;
+
+  @override
+  void initState() {
+    super.initState();
+    _futurePreviews = _loadPreviews(widget.assetIds);
+  }
+
+  @override
+  void didUpdateWidget(covariant _MemoryPhotoPreviewSection oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (_idsHash(oldWidget.assetIds) != _idsHash(widget.assetIds)) {
+      _futurePreviews = _loadPreviews(widget.assetIds);
+    }
+  }
+
+  int _idsHash(List<String> ids) => Object.hashAll(ids);
+
+  Future<List<_AssetPreview>> _loadPreviews(List<String> ids) async {
+    final List<_AssetPreview> previews = <_AssetPreview>[];
+    for (final String id in ids.take(18)) {
+      final AssetEntity? asset = await AssetEntity.fromId(id);
+      if (asset == null) {
+        continue;
+      }
+      final Uint8List? bytes =
+          await asset.thumbnailDataWithSize(const ThumbnailSize(360, 360));
+      if (bytes == null) {
+        continue;
+      }
+      previews.add(_AssetPreview(asset: asset, bytes: bytes));
+    }
+    return previews;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<List<_AssetPreview>>(
+      future: _futurePreviews,
+      builder: (BuildContext context, AsyncSnapshot<List<_AssetPreview>> snap) {
+        if (snap.connectionState != ConnectionState.done) {
+          return const Padding(
+            padding: EdgeInsets.symmetric(vertical: 12),
+            child: LinearProgressIndicator(minHeight: 3),
+          );
+        }
+
+        final List<_AssetPreview> previews = snap.data ?? <_AssetPreview>[];
+        if (previews.isEmpty) {
+          return const SizedBox.shrink();
+        }
+
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            const Text('照片预览', style: TextStyle(fontWeight: FontWeight.w700)),
+            const SizedBox(height: 8),
+            SizedBox(
+              height: 92,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                itemCount: previews.length,
+                separatorBuilder: (_, __) => const SizedBox(width: 8),
+                itemBuilder: (BuildContext context, int index) {
+                  final _AssetPreview preview = previews[index];
+                  return GestureDetector(
+                    onTap: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (BuildContext context) =>
+                            _PhotoPreviewViewerPage(
+                          previews: previews,
+                          initialIndex: index,
+                        ),
+                      ),
+                    ),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(10),
+                      child: Image.memory(
+                        preview.bytes,
+                        width: 92,
+                        height: 92,
+                        fit: BoxFit.cover,
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+class _PhotoPreviewViewerPage extends StatefulWidget {
+  const _PhotoPreviewViewerPage({
+    required this.previews,
+    required this.initialIndex,
+  });
+
+  final List<_AssetPreview> previews;
+  final int initialIndex;
+
+  @override
+  State<_PhotoPreviewViewerPage> createState() =>
+      _PhotoPreviewViewerPageState();
+}
+
+class _PhotoPreviewViewerPageState extends State<_PhotoPreviewViewerPage> {
+  late final PageController _controller;
+  late int _index;
+
+  @override
+  void initState() {
+    super.initState();
+    _index = widget.initialIndex;
+    _controller = PageController(initialPage: widget.initialIndex);
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: Colors.black,
+      appBar: AppBar(
+        backgroundColor: Colors.black,
+        foregroundColor: Colors.white,
+        title: Text('照片 ${_index + 1}/${widget.previews.length}'),
+      ),
+      body: PageView.builder(
+        controller: _controller,
+        itemCount: widget.previews.length,
+        onPageChanged: (int value) {
+          setState(() {
+            _index = value;
+          });
+        },
+        itemBuilder: (BuildContext context, int index) {
+          return InteractiveViewer(
+            minScale: 0.8,
+            maxScale: 4,
+            child: Center(
+              child: Image.memory(
+                widget.previews[index].bytes,
+                fit: BoxFit.contain,
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _AssetPreview {
+  const _AssetPreview({required this.asset, required this.bytes});
+
+  final AssetEntity asset;
+  final Uint8List bytes;
 }
 
 class _StatusBanner extends StatelessWidget {

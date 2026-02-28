@@ -1,5 +1,8 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 import 'package:amap_map/amap_map.dart';
+import 'package:photo_manager/photo_manager.dart' as pm;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:x_amap_base/x_amap_base.dart';
 
@@ -31,8 +34,86 @@ Future<void> main() async {
     TrackRecorderService(),
     DeviceAlbumService(),
   );
-  await controller.initialize();
-  runApp(AliveApp(controller: controller));
+  final Future<void> initializeFuture = controller.initialize();
+  runApp(
+    AliveBootstrapApp(
+      controller: controller,
+      initializeFuture: initializeFuture,
+    ),
+  );
+}
+
+class AliveBootstrapApp extends StatelessWidget {
+  const AliveBootstrapApp({
+    super.key,
+    required this.controller,
+    required this.initializeFuture,
+  });
+
+  final AliveController controller;
+  final Future<void> initializeFuture;
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<void>(
+      future: initializeFuture,
+      builder: (BuildContext context, AsyncSnapshot<void> snapshot) {
+        if (snapshot.connectionState != ConnectionState.done) {
+          return MaterialApp(
+            debugShowCheckedModeBanner: false,
+            title: 'Alive',
+            theme: AppTheme.buildTheme(),
+            home: const _AppLoadingPage(),
+          );
+        }
+        return AliveApp(controller: controller);
+      },
+    );
+  }
+}
+
+class _AppLoadingPage extends StatelessWidget {
+  const _AppLoadingPage();
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: AppTheme.background,
+      body: SafeArea(
+        child: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(20),
+                  child: Image.asset(
+                    'assets/alive_loading_banner.png',
+                    fit: BoxFit.cover,
+                  ),
+                ),
+                const SizedBox(height: 18),
+                const Text(
+                  '正在整理你的回忆...',
+                  style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w600,
+                    color: AppTheme.textPrimary,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                const SizedBox(
+                  width: 220,
+                  child: LinearProgressIndicator(minHeight: 4),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class AliveApp extends StatelessWidget {
@@ -47,11 +128,57 @@ class AliveApp extends StatelessWidget {
       builder: (BuildContext context, Widget? child) {
         return MaterialApp(
           debugShowCheckedModeBanner: false,
-          title: '回忆区',
+          title: 'Alive',
           theme: AppTheme.buildTheme(),
+          scrollBehavior: const _AliveScrollBehavior(),
+          builder: (BuildContext context, Widget? child) {
+            return _KeyboardDismissShell(
+              child: child ?? const SizedBox.shrink(),
+            );
+          },
           home: HomeShell(controller: controller),
         );
       },
+    );
+  }
+}
+
+class _AliveScrollBehavior extends MaterialScrollBehavior {
+  const _AliveScrollBehavior();
+
+  @override
+  ScrollViewKeyboardDismissBehavior getKeyboardDismissBehavior(
+      BuildContext context) {
+    return ScrollViewKeyboardDismissBehavior.onDrag;
+  }
+}
+
+class _KeyboardDismissShell extends StatelessWidget {
+  const _KeyboardDismissShell({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final bool keyboardOpen = MediaQuery.of(context).viewInsets.bottom > 0;
+    return GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      onTap: () => FocusManager.instance.primaryFocus?.unfocus(),
+      child: Stack(
+        children: <Widget>[
+          child,
+          if (keyboardOpen)
+            Positioned(
+              right: 16,
+              bottom: 20,
+              child: FloatingActionButton.small(
+                heroTag: 'global-keyboard-dismiss',
+                onPressed: () => FocusManager.instance.primaryFocus?.unfocus(),
+                child: const Icon(Icons.keyboard_hide_rounded),
+              ),
+            ),
+        ],
+      ),
     );
   }
 }
@@ -79,7 +206,7 @@ class _HomeShellState extends State<HomeShell> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('回忆区'),
+        title: const Text('Alive'),
         actions: <Widget>[
           IconButton(
             icon: const SettingsIcon(color: AppTheme.textSecondary),
@@ -634,31 +761,47 @@ class _MemoriesPageState extends State<MemoriesPage> {
         : controller.eventById(topRecommendation.eventId);
 
     return ListView(
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
       children: <Widget>[
         Padding(
           padding: const EdgeInsets.fromLTRB(20, 12, 20, 8),
           child: Container(
             decoration: BoxDecoration(
               color: AppTheme.surface,
-              borderRadius: BorderRadius.circular(AppTheme.radiusMedium),
+              borderRadius: BorderRadius.circular(16),
               border: Border.all(
-                color: AppTheme.textMuted.withValues(alpha: 0.15),
+                color: AppTheme.textMuted.withValues(alpha: 0.24),
                 width: 1,
               ),
+              boxShadow: <BoxShadow>[
+                BoxShadow(
+                  color: AppTheme.textMuted.withValues(alpha: 0.08),
+                  blurRadius: 10,
+                  offset: const Offset(0, 3),
+                ),
+              ],
             ),
             child: Row(
               children: <Widget>[
                 const SizedBox(width: 16),
-                const SearchIcon(color: AppTheme.textMuted, size: 20),
-                const SizedBox(width: 12),
+                const SearchIcon(color: AppTheme.primary, size: 20),
+                const SizedBox(width: 10),
                 Expanded(
                   child: TextField(
                     controller: _searchController,
                     decoration: const InputDecoration(
                       hintText: '搜索卡片标题、地点、内容',
+                      hintStyle: TextStyle(color: AppTheme.textMuted),
                       border: InputBorder.none,
+                      enabledBorder: InputBorder.none,
+                      focusedBorder: InputBorder.none,
+                      disabledBorder: InputBorder.none,
+                      errorBorder: InputBorder.none,
+                      focusedErrorBorder: InputBorder.none,
+                      filled: false,
                       isDense: true,
-                      contentPadding: EdgeInsets.symmetric(vertical: 14),
+                      contentPadding:
+                          EdgeInsets.symmetric(vertical: 16, horizontal: 2),
                     ),
                     style: const TextStyle(
                       fontSize: 15,
@@ -680,7 +823,7 @@ class _MemoriesPageState extends State<MemoriesPage> {
                     icon: const CloseIcon(color: AppTheme.textMuted, size: 18),
                   )
                 else
-                  const SizedBox(width: 8),
+                  const SizedBox(width: 14),
               ],
             ),
           ),
@@ -901,8 +1044,15 @@ class _FootprintPageState extends State<FootprintPage> {
       );
     }
 
-    final Set<Marker> markers = _buildMarkers(controller);
+    final List<MemoryEvent> markerEvents = controller.filteredFootprintEvents
+        .where((MemoryEvent event) =>
+            event.centerLat != null && event.centerLng != null)
+        .take(80)
+        .toList();
+    final Set<Marker> markers = _buildMarkers(markerEvents);
     final Set<Polyline> polylines = _buildPolylines(controller);
+    final CameraPosition initialCamera =
+        _buildInitialCameraPosition(controller);
 
     return Container(
       height: 220,
@@ -910,10 +1060,45 @@ class _FootprintPageState extends State<FootprintPage> {
         borderRadius: BorderRadius.circular(14),
       ),
       clipBehavior: Clip.antiAlias,
-      child: AMapWidget(
-        initialCameraPosition: _buildInitialCameraPosition(controller),
-        markers: markers,
-        polylines: polylines,
+      child: Stack(
+        children: <Widget>[
+          AMapWidget(
+            initialCameraPosition: initialCamera,
+            markers: markers,
+            polylines: polylines,
+          ),
+          Positioned(
+            top: 10,
+            right: 10,
+            child: FilledButton.tonal(
+              onPressed: () => _openFullScreenMap(
+                context,
+                initialCamera,
+                markerEvents,
+                polylines,
+              ),
+              child: const Text('全屏查看'),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _openFullScreenMap(
+    BuildContext context,
+    CameraPosition initialCamera,
+    List<MemoryEvent> markerEvents,
+    Set<Polyline> polylines,
+  ) async {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (BuildContext context) => _FullScreenMapPage(
+          initialCamera: initialCamera,
+          markerEvents: markerEvents,
+          polylines: polylines,
+          onEventTap: (MemoryEvent event) => _showMarkerEventPhotos(event),
+        ),
       ),
     );
   }
@@ -939,12 +1124,8 @@ class _FootprintPageState extends State<FootprintPage> {
     return const CameraPosition(target: LatLng(31.2304, 121.4737), zoom: 8);
   }
 
-  Set<Marker> _buildMarkers(AliveController controller) {
-    final Iterable<MemoryEvent> mapped = controller.filteredFootprintEvents
-        .where((MemoryEvent event) =>
-            event.centerLat != null && event.centerLng != null)
-        .take(80);
-    return mapped
+  Set<Marker> _buildMarkers(List<MemoryEvent> events) {
+    return events
         .map(
           (MemoryEvent event) => Marker(
             position: LatLng(event.centerLat!, event.centerLng!),
@@ -952,9 +1133,58 @@ class _FootprintPageState extends State<FootprintPage> {
               title: event.title,
               snippet: '${event.photoCount} 张 · ${event.locationName}',
             ),
+            onTap: (_) => _showMarkerEventPhotos(event),
           ),
         )
         .toSet();
+  }
+
+  Future<void> _showMarkerEventPhotos(MemoryEvent event) async {
+    await showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (BuildContext bottomContext) {
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 6, 16, 20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(event.title,
+                    style: const TextStyle(
+                        fontSize: 18, fontWeight: FontWeight.w700)),
+                const SizedBox(height: 4),
+                Text('${event.locationName} · ${event.photoCount} 张照片'),
+                const SizedBox(height: 12),
+                if (event.assetIds.isNotEmpty)
+                  _AssetThumbPreviewStrip(assetIds: event.assetIds)
+                else
+                  const Text('该点位暂无可预览照片。'),
+                const SizedBox(height: 12),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton(
+                    onPressed: () async {
+                      Navigator.of(bottomContext).pop();
+                      await Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (BuildContext context) => EventDetailPage(
+                            controller: widget.controller,
+                            event: event,
+                          ),
+                        ),
+                      );
+                    },
+                    child: const Text('查看事件详情'),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
   }
 
   Set<Polyline> _buildPolylines(AliveController controller) {
@@ -1247,6 +1477,116 @@ class _FootprintPageState extends State<FootprintPage> {
                 ),
               )
               .toList(),
+        );
+      },
+    );
+  }
+}
+
+class _FullScreenMapPage extends StatelessWidget {
+  const _FullScreenMapPage({
+    required this.initialCamera,
+    required this.markerEvents,
+    required this.polylines,
+    required this.onEventTap,
+  });
+
+  final CameraPosition initialCamera;
+  final List<MemoryEvent> markerEvents;
+  final Set<Polyline> polylines;
+  final ValueChanged<MemoryEvent> onEventTap;
+
+  Set<Marker> _buildMarkers() {
+    return markerEvents
+        .map(
+          (MemoryEvent event) => Marker(
+            position: LatLng(event.centerLat!, event.centerLng!),
+            infoWindow: InfoWindow(
+              title: event.title,
+              snippet: '${event.photoCount} 张 · ${event.locationName}',
+            ),
+            onTap: (_) => onEventTap(event),
+          ),
+        )
+        .toSet();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('足迹地图')),
+      body: AMapWidget(
+        initialCameraPosition: initialCamera,
+        markers: _buildMarkers(),
+        polylines: polylines,
+      ),
+    );
+  }
+}
+
+class _AssetThumbPreviewStrip extends StatefulWidget {
+  const _AssetThumbPreviewStrip({required this.assetIds});
+
+  final List<String> assetIds;
+
+  @override
+  State<_AssetThumbPreviewStrip> createState() =>
+      _AssetThumbPreviewStripState();
+}
+
+class _AssetThumbPreviewStripState extends State<_AssetThumbPreviewStrip> {
+  late Future<List<Uint8List>> _future;
+
+  @override
+  void initState() {
+    super.initState();
+    _future = _loadThumbs();
+  }
+
+  Future<List<Uint8List>> _loadThumbs() async {
+    final List<Uint8List> images = <Uint8List>[];
+    for (final String id in widget.assetIds.take(8)) {
+      final pm.AssetEntity? entity = await pm.AssetEntity.fromId(id);
+      if (entity == null) {
+        continue;
+      }
+      final Uint8List? data =
+          await entity.thumbnailDataWithSize(const pm.ThumbnailSize(280, 280));
+      if (data != null) {
+        images.add(data);
+      }
+    }
+    return images;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<List<Uint8List>>(
+      future: _future,
+      builder: (BuildContext context, AsyncSnapshot<List<Uint8List>> snap) {
+        if (snap.connectionState != ConnectionState.done) {
+          return const LinearProgressIndicator(minHeight: 3);
+        }
+        final List<Uint8List> imgs = snap.data ?? <Uint8List>[];
+        if (imgs.isEmpty) {
+          return const Text('未读取到可预览照片。');
+        }
+        return SizedBox(
+          height: 86,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            itemCount: imgs.length,
+            separatorBuilder: (_, __) => const SizedBox(width: 8),
+            itemBuilder: (_, int index) => ClipRRect(
+              borderRadius: BorderRadius.circular(10),
+              child: Image.memory(
+                imgs[index],
+                width: 86,
+                height: 86,
+                fit: BoxFit.cover,
+              ),
+            ),
+          ),
         );
       },
     );
