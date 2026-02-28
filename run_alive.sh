@@ -2,49 +2,58 @@
 set -euo pipefail
 
 MODE="${1:-both}"
+ROOT_DIR="$(cd "$(dirname "$0")" && pwd)"
+ANDROID_LOG="/tmp/alive-android.log"
+IOS_LOG="/tmp/alive-ios.log"
 
 if command -v flutter >/dev/null 2>&1; then
   FLUTTER_BIN="flutter"
 elif [ -x "$HOME/development/flutter/bin/flutter" ]; then
   FLUTTER_BIN="$HOME/development/flutter/bin/flutter"
 else
-  echo "未找到 flutter，请先安装或配置 PATH。"
+  echo "未找到 flutter，请先安装或配置 PATH。" >&2
   exit 1
 fi
 
-ROOT_DIR="$(cd "$(dirname "$0")" && pwd)"
+if command -v adb >/dev/null 2>&1; then
+  adb kill-server >/dev/null 2>&1 || true
+  adb start-server >/dev/null 2>&1 || true
+fi
 
-has_connected_device() {
+find_connected_device_id() {
   local platform="$1"
-  while IFS= read -r line; do
-    local device_platform
-    device_platform="$(printf "%s" "$line" | awk -F'•' 'NF>=3 {gsub(/^[ \t]+|[ \t]+$/, "", $3); print $3}')"
-    if [ "$platform" = "ios" ] && [[ "$device_platform" == ios* ]]; then
-      return 0
-    fi
-    if [ "$platform" = "android" ] && [[ "$device_platform" == android* ]]; then
-      return 0
-    fi
-  done < <("$FLUTTER_BIN" devices)
-  return 1
+  "$FLUTTER_BIN" devices 2>/dev/null | awk -F'•' -v target="$platform" '
+    NF >= 3 {
+      id = $2
+      device_platform = $3
+      gsub(/^[ \t]+|[ \t]+$/, "", id)
+      gsub(/^[ \t]+|[ \t]+$/, "", device_platform)
+      if (target == "ios" && device_platform ~ /^ios/) {
+        print id
+        exit
+      }
+      if (target == "android" && device_platform ~ /^android/) {
+        print id
+        exit
+      }
+    }
+  '
 }
 
 find_emulator_id() {
   local platform="$1"
-  local target_platform
+  local target_platform="android"
   if [ "$platform" = "ios" ]; then
     target_platform="ios"
-  else
-    target_platform="android"
   fi
 
-  "$FLUTTER_BIN" emulators | awk -F'•' -v target="$target_platform" '
+  "$FLUTTER_BIN" emulators 2>/dev/null | awk -F'•' -v target="$target_platform" '
     NF >= 4 {
       id = $1
-      platform = $4
+      emulator_platform = $4
       gsub(/^[ \t]+|[ \t]+$/, "", id)
-      gsub(/^[ \t]+|[ \t]+$/, "", platform)
-      if (platform == target) {
+      gsub(/^[ \t]+|[ \t]+$/, "", emulator_platform)
+      if (emulator_platform == target) {
         print id
         exit
       }
@@ -54,43 +63,75 @@ find_emulator_id() {
 
 ensure_device_ready() {
   local platform="$1"
-  if has_connected_device "$platform"; then
+  local device_id=""
+
+  device_id="$(find_connected_device_id "$platform")"
+  if [ -n "$device_id" ]; then
+    printf "%s\n" "$device_id"
     return 0
   fi
 
-  local emulator_id
+  local emulator_id=""
   emulator_id="$(find_emulator_id "$platform")"
   if [ -z "$emulator_id" ]; then
-    echo "未找到可用的 ${platform} 模拟器，请先创建模拟器。"
+    echo "未找到可用的 ${platform} 模拟器，请先在 flutter emulators 中创建。" >&2
     return 1
   fi
 
-  echo "正在启动 ${platform} 模拟器：$emulator_id"
+  echo "正在启动 ${platform} 模拟器：$emulator_id" >&2
   "$FLUTTER_BIN" emulators --launch "$emulator_id" >/dev/null 2>&1 || true
 
-  local retries=25
+  local retries=40
   while [ "$retries" -gt 0 ]; do
-    if has_connected_device "$platform"; then
+    device_id="$(find_connected_device_id "$platform")"
+    if [ -n "$device_id" ]; then
+      printf "%s\n" "$device_id"
       return 0
     fi
     retries=$((retries - 1))
     sleep 2
   done
 
-  echo "${platform} 设备未就绪，请检查模拟器状态。"
+  echo "${platform} 设备未就绪，请检查模拟器状态。" >&2
   return 1
 }
 
-run_ios() {
-  ensure_device_ready "ios"
-  echo "启动 iOS..."
-  "$FLUTTER_BIN" run -d ios
+run_ios_foreground() {
+  local device_id
+  device_id="$(ensure_device_ready "ios")"
+  echo "启动 iOS（${device_id}）..."
+  "$FLUTTER_BIN" run -d "${device_id}"
 }
 
-run_android() {
-  ensure_device_ready "android"
-  echo "启动 Android..."
-  "$FLUTTER_BIN" run -d android
+run_android_foreground() {
+  local device_id
+  device_id="$(ensure_device_ready "android")"
+  echo "启动 Android（${device_id}）..."
+  "$FLUTTER_BIN" run -d "${device_id}"
+}
+
+run_both_background() {
+  local ios_device_id
+  local android_device_id
+
+  ios_device_id="$(ensure_device_ready "ios")"
+  android_device_id="$(ensure_device_ready "android")"
+
+  echo "后台启动 iOS（${ios_device_id}）... 日志：${IOS_LOG}"
+  nohup "$FLUTTER_BIN" run -d "${ios_device_id}" >"${IOS_LOG}" 2>&1 &
+  local ios_pid=$!
+
+  sleep 8
+
+  echo "后台启动 Android（${android_device_id}）... 日志：${ANDROID_LOG}"
+  nohup "$FLUTTER_BIN" run -d "${android_device_id}" >"${ANDROID_LOG}" 2>&1 &
+  local android_pid=$!
+
+  echo "已启动双端。"
+  echo "iOS PID: ${ios_pid}"
+  echo "Android PID: ${android_pid}"
+  echo "查看日志：tail -f ${IOS_LOG}"
+  echo "查看日志：tail -f ${ANDROID_LOG}"
 }
 
 cd "$ROOT_DIR"
@@ -98,21 +139,16 @@ cd "$ROOT_DIR"
 
 case "$MODE" in
   ios)
-    run_ios
+    run_ios_foreground
     ;;
   android)
-    run_android
+    run_android_foreground
     ;;
   both)
-    run_ios &
-    IOS_PID=$!
-    run_android &
-    ANDROID_PID=$!
-    trap 'kill $IOS_PID $ANDROID_PID >/dev/null 2>&1 || true' INT TERM EXIT
-    wait $IOS_PID $ANDROID_PID
+    run_both_background
     ;;
   *)
-    echo "用法: ./run_alive.sh [ios|android|both]"
+    echo "用法: ./run_alive.sh [ios|android|both]" >&2
     exit 1
     ;;
 esac

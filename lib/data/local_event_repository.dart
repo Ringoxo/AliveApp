@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../models/footprint_models.dart';
 import '../models/memory_event.dart';
 
 class LocalEventRepository {
@@ -12,6 +13,10 @@ class LocalEventRepository {
   static const String _eventsKey = 'alive.events';
   static const String _simulateOfflineKey = 'alive.simulateOffline';
   static const String _recommendLocalOnlyKey = 'alive.recommendLocalOnly';
+  static const String _trackSessionsKey = 'alive.trackSessions';
+  static const String _memoriesSearchKey = 'alive.memories.search';
+  static const String _memoriesFilterKey = 'alive.memories.filter';
+  static const String _memoriesSortKey = 'alive.memories.sort';
 
   Future<List<MemoryEvent>> loadEvents() async {
     final String? raw = _preferences.getString(_eventsKey);
@@ -23,7 +28,8 @@ class LocalEventRepository {
 
     final List<dynamic> decoded = jsonDecode(raw) as List<dynamic>;
     return decoded
-        .map((dynamic item) => MemoryEvent.fromJson(item as Map<String, dynamic>))
+        .map((dynamic item) =>
+            MemoryEvent.fromJson(item as Map<String, dynamic>))
         .toList();
   }
 
@@ -34,7 +40,8 @@ class LocalEventRepository {
     await _preferences.setString(_eventsKey, encoded);
   }
 
-  bool loadSimulateOffline() => _preferences.getBool(_simulateOfflineKey) ?? false;
+  bool loadSimulateOffline() =>
+      _preferences.getBool(_simulateOfflineKey) ?? false;
 
   Future<void> saveSimulateOffline(bool value) async {
     await _preferences.setBool(_simulateOfflineKey, value);
@@ -45,6 +52,46 @@ class LocalEventRepository {
 
   Future<void> saveRecommendLocalOnly(bool value) async {
     await _preferences.setBool(_recommendLocalOnlyKey, value);
+  }
+
+  String loadMemoriesSearchKeyword() =>
+      _preferences.getString(_memoriesSearchKey) ?? '';
+
+  Future<void> saveMemoriesSearchKeyword(String value) async {
+    await _preferences.setString(_memoriesSearchKey, value);
+  }
+
+  String loadMemoriesFilter() =>
+      _preferences.getString(_memoriesFilterKey) ?? 'all';
+
+  Future<void> saveMemoriesFilter(String value) async {
+    await _preferences.setString(_memoriesFilterKey, value);
+  }
+
+  String loadMemoriesSort() =>
+      _preferences.getString(_memoriesSortKey) ?? 'newest';
+
+  Future<void> saveMemoriesSort(String value) async {
+    await _preferences.setString(_memoriesSortKey, value);
+  }
+
+  Future<List<TrackSession>> loadTrackSessions() async {
+    final String? raw = _preferences.getString(_trackSessionsKey);
+    if (raw == null) {
+      return <TrackSession>[];
+    }
+    final List<dynamic> decoded = jsonDecode(raw) as List<dynamic>;
+    return decoded
+        .map((dynamic item) =>
+            TrackSession.fromJson(item as Map<String, dynamic>))
+        .toList();
+  }
+
+  Future<void> saveTrackSessions(List<TrackSession> sessions) async {
+    final String encoded = jsonEncode(
+      sessions.map((TrackSession session) => session.toJson()).toList(),
+    );
+    await _preferences.setString(_trackSessionsKey, encoded);
   }
 
   List<MemoryEvent> _seedData() {
@@ -87,6 +134,32 @@ class LocalEventRepository {
         locationName: '武汉',
         photoCount: 31,
         availability: AssetAvailability.missing,
+      ),
+      MemoryEvent(
+        id: 'g01',
+        title: '厦门两日游攻略',
+        startAt: DateTime(now.year, now.month + 1, 12, 9),
+        endAt: DateTime(now.year, now.month + 1, 13, 21),
+        locationName: '厦门',
+        photoCount: 0,
+        availability: AssetAvailability.local,
+        cardMode: CardMode.guide,
+        planItems: <GuidePlanItem>[
+          GuidePlanItem(
+            id: 'g01-p1',
+            title: '南普陀寺晨游',
+            category: '景点',
+            isCompleted: true,
+            note: '建议 8 点前到，避开高峰。',
+            photoNotes: <String>['寺庙山门', '寺内远眺海景'],
+          ),
+          GuidePlanItem(
+            id: 'g01-p2',
+            title: '沙茶面老店',
+            category: '美食',
+            note: '午饭可安排，关注排队时间。',
+          ),
+        ],
       ),
     ];
   }

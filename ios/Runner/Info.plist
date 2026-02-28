@@ -49,6 +49,16 @@
 	</dict>
 	<key>UIApplicationSupportsIndirectInputEvents</key>
 	<true/>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Alive 需要读取系统照片以生成回忆卡与足迹点位。</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Alive 需要定位来记录足迹并展示地图位置。</string>
+	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+	<string>当你手动开启足迹记录时，Alive 需要后台持续定位。</string>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>location</string>
+	</array>
 	<key>UILaunchStoryboardName</key>
 	<string>LaunchScreen</string>
 	<key>UIMainStoryboardFile</key>

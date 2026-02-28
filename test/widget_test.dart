@@ -1,7 +1,9 @@
 import 'package:alive_app/controllers/alive_controller.dart';
 import 'package:alive_app/data/local_event_repository.dart';
 import 'package:alive_app/main.dart';
+import 'package:alive_app/services/device_album_service.dart';
 import 'package:alive_app/services/recommendation_service.dart';
+import 'package:alive_app/services/track_recorder_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -12,6 +14,9 @@ void main() {
     final AliveController controller = AliveController(
       LocalEventRepository(prefs),
       RecommendationService(),
+      TrackRecorderService(),
+      DeviceAlbumService(),
+      enableDeviceAlbumSync: false,
     );
     await controller.initialize();
 

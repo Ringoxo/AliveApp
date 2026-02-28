@@ -1,5 +1,66 @@
 enum AssetAvailability { local, cloudOnly, missing }
 
+enum CardMode { memory, guide }
+
+class GuidePlanItem {
+  GuidePlanItem({
+    required this.id,
+    required this.title,
+    required this.category,
+    this.isCompleted = false,
+    this.note = '',
+    List<String>? photoNotes,
+  }) : photoNotes = photoNotes ?? <String>[];
+
+  final String id;
+  final String title;
+  final String category;
+  final bool isCompleted;
+  final String note;
+  final List<String> photoNotes;
+
+  GuidePlanItem copyWith({
+    String? title,
+    String? category,
+    bool? isCompleted,
+    String? note,
+    List<String>? photoNotes,
+  }) {
+    return GuidePlanItem(
+      id: id,
+      title: title ?? this.title,
+      category: category ?? this.category,
+      isCompleted: isCompleted ?? this.isCompleted,
+      note: note ?? this.note,
+      photoNotes: photoNotes ?? this.photoNotes,
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'id': id,
+      'title': title,
+      'category': category,
+      'isCompleted': isCompleted,
+      'note': note,
+      'photoNotes': photoNotes,
+    };
+  }
+
+  factory GuidePlanItem.fromJson(Map<String, dynamic> json) {
+    final List<dynamic> rawPhotos =
+        json['photoNotes'] as List<dynamic>? ?? <dynamic>[];
+    return GuidePlanItem(
+      id: json['id'] as String,
+      title: json['title'] as String,
+      category: json['category'] as String,
+      isCompleted: (json['isCompleted'] as bool?) ?? false,
+      note: (json['note'] as String?) ?? '',
+      photoNotes: rawPhotos.map((dynamic item) => item.toString()).toList(),
+    );
+  }
+}
+
 class MemoryEvent {
   MemoryEvent({
     required this.id,
@@ -9,10 +70,16 @@ class MemoryEvent {
     required this.locationName,
     required this.photoCount,
     required this.availability,
+    this.centerLat,
+    this.centerLng,
+    List<String>? assetIds,
+    this.cardMode = CardMode.memory,
+    List<GuidePlanItem>? planItems,
     this.note = '',
     this.isFavorite = false,
     this.lastEditedAt,
-  });
+  })  : assetIds = assetIds ?? <String>[],
+        planItems = planItems ?? <GuidePlanItem>[];
 
   final String id;
   final String title;
@@ -21,6 +88,11 @@ class MemoryEvent {
   final String locationName;
   final int photoCount;
   final AssetAvailability availability;
+  final double? centerLat;
+  final double? centerLng;
+  final List<String> assetIds;
+  final CardMode cardMode;
+  final List<GuidePlanItem> planItems;
   final String note;
   final bool isFavorite;
   final DateTime? lastEditedAt;
@@ -34,6 +106,11 @@ class MemoryEvent {
     String? locationName,
     int? photoCount,
     AssetAvailability? availability,
+    double? centerLat,
+    double? centerLng,
+    List<String>? assetIds,
+    CardMode? cardMode,
+    List<GuidePlanItem>? planItems,
     String? note,
     bool? isFavorite,
     DateTime? lastEditedAt,
@@ -46,6 +123,11 @@ class MemoryEvent {
       locationName: locationName ?? this.locationName,
       photoCount: photoCount ?? this.photoCount,
       availability: availability ?? this.availability,
+      centerLat: centerLat ?? this.centerLat,
+      centerLng: centerLng ?? this.centerLng,
+      assetIds: assetIds ?? this.assetIds,
+      cardMode: cardMode ?? this.cardMode,
+      planItems: planItems ?? this.planItems,
       note: note ?? this.note,
       isFavorite: isFavorite ?? this.isFavorite,
       lastEditedAt: lastEditedAt ?? this.lastEditedAt,
@@ -61,6 +143,12 @@ class MemoryEvent {
       'locationName': locationName,
       'photoCount': photoCount,
       'availability': availability.name,
+      'centerLat': centerLat,
+      'centerLng': centerLng,
+      'assetIds': assetIds,
+      'cardMode': cardMode.name,
+      'planItems':
+          planItems.map((GuidePlanItem item) => item.toJson()).toList(),
       'note': note,
       'isFavorite': isFavorite,
       'lastEditedAt': lastEditedAt?.toIso8601String(),
@@ -75,7 +163,22 @@ class MemoryEvent {
       endAt: DateTime.parse(json['endAt'] as String),
       locationName: json['locationName'] as String,
       photoCount: json['photoCount'] as int,
-      availability: AssetAvailability.values.byName(json['availability'] as String),
+      availability:
+          AssetAvailability.values.byName(json['availability'] as String),
+      centerLat: (json['centerLat'] as num?)?.toDouble(),
+      centerLng: (json['centerLng'] as num?)?.toDouble(),
+      assetIds: (json['assetIds'] as List<dynamic>? ?? <dynamic>[])
+          .map((dynamic id) => id.toString())
+          .toList(),
+      cardMode: json['cardMode'] == null
+          ? CardMode.memory
+          : CardMode.values.byName(json['cardMode'] as String),
+      planItems: (json['planItems'] as List<dynamic>? ?? <dynamic>[])
+          .map(
+            (dynamic item) =>
+                GuidePlanItem.fromJson(item as Map<String, dynamic>),
+          )
+          .toList(),
       note: (json['note'] as String?) ?? '',
       isFavorite: (json['isFavorite'] as bool?) ?? false,
       lastEditedAt: json['lastEditedAt'] != null
