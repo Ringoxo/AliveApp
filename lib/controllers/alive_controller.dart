@@ -35,6 +35,8 @@ class AliveController extends ChangeNotifier {
   final GlmChatService? glmChatService;
   final String initialGlmApiKey;
   String _glmApiKey = '';
+  bool _aiVisible = true;
+  bool _aiThinkingEnabled = false;
 
   bool _isInitialized = false;
   bool _isOffline = false;
@@ -62,6 +64,9 @@ class AliveController extends ChangeNotifier {
   FootprintTimeFilter get footprintTimeFilter => _footprintTimeFilter;
   TrackSession? get activeTrackSession => _activeTrackSession;
   bool get hasGlmApiKey => _glmApiKey.trim().isNotEmpty;
+  String get glmApiKey => _glmApiKey;
+  bool get aiFeaturesVisible => _aiVisible;
+  bool get aiThinkingEnabled => _aiThinkingEnabled;
   String get glmApiKeyMasked {
     final String value = _glmApiKey.trim();
     if (value.isEmpty) {
@@ -123,6 +128,8 @@ class AliveController extends ChangeNotifier {
       _repository.loadMemoriesSort(),
     );
     _glmApiKey = _repository.loadGlmApiKey().trim();
+    _aiVisible = _repository.loadAiVisible();
+    _aiThinkingEnabled = _repository.loadAiThinkingEnabled();
     if (_glmApiKey.isEmpty && initialGlmApiKey.trim().isNotEmpty) {
       _glmApiKey = initialGlmApiKey.trim();
       await _repository.saveGlmApiKey(_glmApiKey);
@@ -131,6 +138,8 @@ class AliveController extends ChangeNotifier {
     if (enableDeviceAlbumSync) {
       await syncDeviceAlbumEvents();
     }
+
+    _resumeActiveTrackIfAny();
 
     _refreshRecommendations();
     _isInitialized = true;
@@ -148,10 +157,41 @@ class AliveController extends ChangeNotifier {
       return;
     }
 
+    final Map<String, MemoryEvent> previousById = <String, MemoryEvent>{
+      for (final MemoryEvent item in _events) item.id: item,
+    };
+
+    final List<MemoryEvent> mergedAlbumEvents =
+        albumEvents.map((MemoryEvent incoming) {
+      final MemoryEvent? existing = previousById[incoming.id];
+      if (existing == null) {
+        return incoming;
+      }
+
+      final Set<String> filteredIncoming = incoming.assetIds.toSet()
+        ..removeAll(existing.autoExcludedAssetIds.toSet());
+      filteredIncoming.addAll(existing.manualAssetIds);
+
+      return incoming.copyWith(
+        title: existing.title,
+        note: existing.note,
+        isFavorite: existing.isFavorite,
+        cardMode: existing.cardMode,
+        planItems: existing.planItems,
+        lastEditedAt: existing.lastEditedAt,
+        autoExcludedAssetIds: existing.autoExcludedAssetIds,
+        manualAssetIds: existing.manualAssetIds,
+        assetIds: filteredIncoming.toList(),
+        photoCount: filteredIncoming.length,
+        isPhotoRecording: existing.isPhotoRecording,
+        photoRecordingStartedAt: existing.photoRecordingStartedAt,
+      );
+    }).toList();
+
     final List<MemoryEvent> manualEvents = _events
         .where((MemoryEvent event) => !event.id.startsWith('assetgrp-'))
         .toList();
-    _events = <MemoryEvent>[...manualEvents, ...albumEvents]
+    _events = <MemoryEvent>[...manualEvents, ...mergedAlbumEvents]
       ..sort((MemoryEvent a, MemoryEvent b) => b.startAt.compareTo(a.startAt));
     await _repository.saveEvents(_events);
     _refreshRecommendations();
@@ -176,6 +216,18 @@ class AliveController extends ChangeNotifier {
   Future<void> setGlmApiKey(String value) async {
     _glmApiKey = value.trim();
     await _repository.saveGlmApiKey(_glmApiKey);
+    notifyListeners();
+  }
+
+  Future<void> setAiVisible(bool value) async {
+    _aiVisible = value;
+    await _repository.saveAiVisible(value);
+    notifyListeners();
+  }
+
+  Future<void> setAiThinkingEnabled(bool value) async {
+    _aiThinkingEnabled = value;
+    await _repository.saveAiThinkingEnabled(value);
     notifyListeners();
   }
 
@@ -218,7 +270,7 @@ class AliveController extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> startTrackRecording() async {
+  Future<void> startTrackRecording({String? associatedEventId}) async {
     if (_activeTrackSession != null) {
       return;
     }
@@ -226,6 +278,7 @@ class AliveController extends ChangeNotifier {
       id: 'track-${DateTime.now().millisecondsSinceEpoch}',
       startAt: DateTime.now(),
       points: <TrackPoint>[],
+      associatedMemoryEventId: associatedEventId,
     );
     _activeTrackSession = session;
     _trackSessions = <TrackSession>[session, ..._trackSessions];
@@ -262,6 +315,57 @@ class AliveController extends ChangeNotifier {
     _activeTrackSession = null;
     await _repository.saveTrackSessions(_trackSessions);
     notifyListeners();
+  }
+
+  bool isEventTrackRecording(String eventId) {
+    return _activeTrackSession?.associatedMemoryEventId == eventId;
+  }
+
+  List<TrackSession> tracksByEvent(String eventId) {
+    return _trackSessions
+        .where((TrackSession item) => item.associatedMemoryEventId == eventId)
+        .toList()
+      ..sort(
+          (TrackSession a, TrackSession b) => b.startAt.compareTo(a.startAt));
+  }
+
+  Future<void> toggleEventTrackRecording(String eventId) async {
+    if (_activeTrackSession != null) {
+      if (_activeTrackSession!.associatedMemoryEventId == eventId) {
+        await stopTrackRecording();
+      }
+      return;
+    }
+    await startTrackRecording(associatedEventId: eventId);
+  }
+
+  void _resumeActiveTrackIfAny() {
+    TrackSession? active;
+    for (final TrackSession item in _trackSessions) {
+      if (item.isRecording) {
+        active = item;
+        break;
+      }
+    }
+    if (active == null) {
+      return;
+    }
+    _activeTrackSession = active;
+    _trackSubscription?.cancel();
+    _trackSubscription =
+        _trackRecorderService.start().listen((TrackPoint point) {
+      if (_activeTrackSession == null) {
+        return;
+      }
+      final List<TrackPoint> updatedPoints =
+          List<TrackPoint>.from(_activeTrackSession!.points)..add(point);
+      _activeTrackSession =
+          _activeTrackSession!.copyWith(points: updatedPoints);
+      _trackSessions = _trackSessions.map((TrackSession item) {
+        return item.id == _activeTrackSession!.id ? _activeTrackSession! : item;
+      }).toList();
+      notifyListeners();
+    });
   }
 
   Future<void> linkTrackToEvent(String sessionId, String eventId) async {
@@ -327,7 +431,141 @@ class AliveController extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> createGuideEvent() async {
+  Future<void> addPhotosToEvent(String eventId, List<String> assetIds) async {
+    final Set<String> incoming =
+        assetIds.where((String id) => id.isNotEmpty).toSet();
+    if (incoming.isEmpty) {
+      return;
+    }
+    _events = _events.map((MemoryEvent event) {
+      if (event.id != eventId) {
+        return event;
+      }
+
+      final Set<String> nextIds = event.assetIds.toSet()..addAll(incoming);
+      final Set<String> nextManual = event.manualAssetIds.toSet()
+        ..addAll(incoming);
+      final Set<String> nextExcluded = event.autoExcludedAssetIds.toSet()
+        ..removeAll(incoming);
+
+      return event.copyWith(
+        assetIds: nextIds.toList(),
+        manualAssetIds: nextManual.toList(),
+        autoExcludedAssetIds: nextExcluded.toList(),
+        photoCount: nextIds.length,
+        lastEditedAt: DateTime.now(),
+      );
+    }).toList();
+
+    await _repository.saveEvents(_events);
+    _refreshRecommendations();
+    notifyListeners();
+  }
+
+  Future<void> removePhotoFromEvent(String eventId, String assetId) async {
+    if (assetId.isEmpty) {
+      return;
+    }
+    _events = _events.map((MemoryEvent event) {
+      if (event.id != eventId) {
+        return event;
+      }
+      final Set<String> nextIds = event.assetIds.toSet()..remove(assetId);
+      final Set<String> nextManual = event.manualAssetIds.toSet()
+        ..remove(assetId);
+      final Set<String> nextExcluded = event.autoExcludedAssetIds.toSet();
+      if (event.id.startsWith('assetgrp-')) {
+        nextExcluded.add(assetId);
+      }
+      return event.copyWith(
+        assetIds: nextIds.toList(),
+        manualAssetIds: nextManual.toList(),
+        autoExcludedAssetIds: nextExcluded.toList(),
+        photoCount: nextIds.length,
+        lastEditedAt: DateTime.now(),
+      );
+    }).toList();
+
+    await _repository.saveEvents(_events);
+    _refreshRecommendations();
+    notifyListeners();
+  }
+
+  Future<void> startEventPhotoRecording(String eventId) async {
+    _events = _events.map((MemoryEvent event) {
+      if (event.id != eventId) {
+        return event;
+      }
+      return event.copyWith(
+        isPhotoRecording: true,
+        photoRecordingStartedAt: DateTime.now(),
+        lastEditedAt: DateTime.now(),
+      );
+    }).toList();
+    await _repository.saveEvents(_events);
+    notifyListeners();
+  }
+
+  Future<void> finishEventPhotoRecording(String eventId) async {
+    final MemoryEvent? target = eventById(eventId);
+    if (target == null || !target.isPhotoRecording) {
+      return;
+    }
+    await syncEventPhotoRecordingNow(eventId);
+    _events = _events.map((MemoryEvent event) {
+      if (event.id != eventId) {
+        return event;
+      }
+      return event.copyWith(
+        isPhotoRecording: false,
+        clearPhotoRecordingStartedAt: true,
+        lastEditedAt: DateTime.now(),
+      );
+    }).toList();
+
+    await _repository.saveEvents(_events);
+    _refreshRecommendations();
+    notifyListeners();
+  }
+
+  Future<int> syncEventPhotoRecordingNow(String eventId) async {
+    final MemoryEvent? target = eventById(eventId);
+    if (target == null || !target.isPhotoRecording) {
+      return 0;
+    }
+    final DateTime start = target.photoRecordingStartedAt ?? DateTime.now();
+    final DateTime end = DateTime.now();
+    final List<String> ids =
+        await _deviceAlbumService.loadAssetIdsCreatedBetween(
+      start: start,
+      end: end,
+    );
+
+    int added = 0;
+    _events = _events.map((MemoryEvent event) {
+      if (event.id != eventId) {
+        return event;
+      }
+      final Set<String> beforeIds = event.assetIds.toSet();
+      final Set<String> nextIds = event.assetIds.toSet()..addAll(ids);
+      final Set<String> nextManual = event.manualAssetIds.toSet()..addAll(ids);
+      added = nextIds.length - beforeIds.length;
+      return event.copyWith(
+        assetIds: nextIds.toList(),
+        manualAssetIds: nextManual.toList(),
+        photoCount: nextIds.length,
+        photoRecordingStartedAt: end,
+        lastEditedAt: DateTime.now(),
+      );
+    }).toList();
+
+    await _repository.saveEvents(_events);
+    _refreshRecommendations();
+    notifyListeners();
+    return added;
+  }
+
+  Future<MemoryEvent> createGuideEvent() async {
     final DateTime now = DateTime.now();
     final MemoryEvent guide = MemoryEvent(
       id: 'g-${now.microsecondsSinceEpoch}',
@@ -350,9 +588,10 @@ class AliveController extends ChangeNotifier {
     await _repository.saveEvents(_events);
     _refreshRecommendations();
     notifyListeners();
+    return guide;
   }
 
-  Future<void> createMemoryEvent() async {
+  Future<MemoryEvent> createMemoryEvent() async {
     final DateTime now = DateTime.now();
     final MemoryEvent memory = MemoryEvent(
       id: 'm-${now.microsecondsSinceEpoch}',
@@ -367,6 +606,28 @@ class AliveController extends ChangeNotifier {
     );
     _events = <MemoryEvent>[memory, ..._events];
     await _repository.saveEvents(_events);
+    _refreshRecommendations();
+    notifyListeners();
+    return memory;
+  }
+
+  Future<void> deleteEvent(String eventId) async {
+    _events = _events.where((MemoryEvent item) => item.id != eventId).toList();
+    _trackSessions = _trackSessions.map((TrackSession session) {
+      if (session.associatedMemoryEventId == eventId) {
+        return session.copyWith(associatedMemoryEventId: null);
+      }
+      return session;
+    }).toList();
+    if (_activeTrackSession?.associatedMemoryEventId == eventId) {
+      _activeTrackSession =
+          _activeTrackSession!.copyWith(associatedMemoryEventId: null);
+      _trackSessions = _trackSessions.map((TrackSession item) {
+        return item.id == _activeTrackSession!.id ? _activeTrackSession! : item;
+      }).toList();
+    }
+    await _repository.saveEvents(_events);
+    await _repository.saveTrackSessions(_trackSessions);
     _refreshRecommendations();
     notifyListeners();
   }
@@ -398,7 +659,6 @@ class AliveController extends ChangeNotifier {
     required MemoryEvent event,
     required Uint8List imageBytes,
     required String existingNote,
-    required bool enableThinking,
   }) async {
     final MemoryEnrichmentService? service = memoryEnrichmentService;
     if (service == null) {
@@ -406,7 +666,7 @@ class AliveController extends ChangeNotifier {
     }
     return service.enrichMemoryEvent(
       apiKey: _glmApiKey,
-      enableThinking: enableThinking,
+      enableThinking: _aiThinkingEnabled,
       imageBytes: imageBytes,
       event: event,
       existingNote: existingNote,
@@ -416,7 +676,6 @@ class AliveController extends ChangeNotifier {
   Future<String> sendAiChatMessage({
     required String userPrompt,
     required List<GlmChatMessage> history,
-    required bool enableThinking,
   }) async {
     final GlmChatService? service = glmChatService;
     if (service == null) {
@@ -426,7 +685,59 @@ class AliveController extends ChangeNotifier {
       apiKey: _glmApiKey,
       history: history,
       userPrompt: userPrompt,
-      enableThinking: enableThinking,
+      enableThinking: _aiThinkingEnabled,
+    );
+  }
+
+  Future<String> summarizeMemoryFromPhotoInterpretations({
+    required MemoryEvent event,
+    required List<String> photoInterpretations,
+    required String existingNote,
+    ReasoningChunkCallback? onReasoningChunk,
+    ShouldCancelCallback? shouldCancel,
+  }) async {
+    final GlmChatService? service = glmChatService;
+    if (service == null) {
+      throw StateError('AI 聊天服务未启用。');
+    }
+    if (photoInterpretations.isEmpty) {
+      throw StateError('没有可用于总结的照片解读结果。');
+    }
+
+    final StringBuffer details = StringBuffer();
+    for (int i = 0; i < photoInterpretations.length; i++) {
+      details.writeln('照片${i + 1}解读：${photoInterpretations[i]}');
+    }
+
+    final String dateText =
+        '${event.startAt.year}-${event.startAt.month.toString().padLeft(2, '0')}-${event.startAt.day.toString().padLeft(2, '0')}';
+
+    final String prompt = '''
+请基于多张照片的解读结果，整合生成一段「回忆卡」最终文案。
+
+事件信息：
+- 标题：${event.title}
+- 地点：${event.locationName}
+- 日期：$dateText
+- 当前已有笔记：${existingNote.isEmpty ? '（空）' : existingNote}
+
+逐图解读：
+${details.toString()}
+
+输出要求：
+1. 输出 180~320 字中文，分 2~3 段。
+2. 先写可见细节，再自然写感受与故事推进。
+3. 语言真实、温暖，不夸张，不编造明确不存在的人名/店名/价格。
+4. 只输出最终正文，不要解释过程。
+''';
+
+    return service.send(
+      apiKey: _glmApiKey,
+      history: const <GlmChatMessage>[],
+      userPrompt: prompt,
+      enableThinking: _aiThinkingEnabled,
+      onReasoningChunk: onReasoningChunk,
+      shouldCancel: shouldCancel,
     );
   }
 

@@ -18,7 +18,6 @@ class _AiChatTestPageState extends State<AiChatTestPage> {
   final ScrollController _scrollController = ScrollController();
   final List<GlmChatMessage> _messages = <GlmChatMessage>[];
   bool _sending = false;
-  bool _enableThinking = false;
 
   @override
   void dispose() {
@@ -46,17 +45,16 @@ class _AiChatTestPageState extends State<AiChatTestPage> {
                 ),
                 const SizedBox(width: 8),
                 Switch(
-                  value: _enableThinking,
+                  value: widget.controller.aiThinkingEnabled,
                   onChanged: _sending
                       ? null
                       : (bool value) {
-                          setState(() {
-                            _enableThinking = value;
-                          });
+                          widget.controller.setAiThinkingEnabled(value);
+                          setState(() {});
                         },
                 ),
                 Text(
-                  _enableThinking ? '已开启' : '已关闭（仅最终答案）',
+                  widget.controller.aiThinkingEnabled ? '已开启' : '已关闭（仅最终答案）',
                   style: const TextStyle(color: AppTheme.textMuted),
                 ),
               ],
@@ -168,7 +166,6 @@ class _AiChatTestPageState extends State<AiChatTestPage> {
       final String reply = await widget.controller.sendAiChatMessage(
         userPrompt: text,
         history: history,
-        enableThinking: _enableThinking,
       );
       if (!mounted) {
         return;

@@ -107,6 +107,52 @@ class DeviceAlbumService {
     return events.take(120).toList();
   }
 
+  Future<List<String>> loadAssetIdsCreatedBetween({
+    required DateTime start,
+    required DateTime end,
+    int max = 1000,
+  }) async {
+    final PermissionState permission =
+        await PhotoManager.requestPermissionExtend();
+    if (!permission.isAuth) {
+      return <String>[];
+    }
+
+    final List<AssetPathEntity> paths = await PhotoManager.getAssetPathList(
+      type: RequestType.image,
+      onlyAll: true,
+      filterOption: FilterOptionGroup(
+        orders: <OrderOption>[
+          const OrderOption(type: OrderOptionType.createDate, asc: false)
+        ],
+      ),
+    );
+    if (paths.isEmpty) {
+      return <String>[];
+    }
+
+    final List<AssetEntity> assets = await paths.first.getAssetListPaged(
+      page: 0,
+      size: max,
+    );
+
+    final DateTime min = start.isBefore(end) ? start : end;
+    final DateTime maxTime = end.isAfter(start) ? end : start;
+    return assets
+        .where((AssetEntity asset) {
+          final DateTime time = asset.createDateTime;
+          return (time.isAfter(min) || _sameMoment(time, min)) &&
+              (time.isBefore(maxTime) || _sameMoment(time, maxTime));
+        })
+        .map((AssetEntity item) => item.id)
+        .where((String id) => id.isNotEmpty)
+        .toList();
+  }
+
+  bool _sameMoment(DateTime a, DateTime b) {
+    return a.millisecondsSinceEpoch == b.millisecondsSinceEpoch;
+  }
+
   Future<String> _resolveLocationName({
     required double? centerLat,
     required double? centerLng,

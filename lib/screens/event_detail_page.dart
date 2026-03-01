@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -5,6 +6,7 @@ import 'package:photo_manager/photo_manager.dart';
 
 import '../controllers/alive_controller.dart';
 import '../models/memory_event.dart';
+import '../services/glm_chat_service.dart';
 import '../theme/app_theme.dart';
 import '../utils/formatters.dart';
 import '../widgets/app_icons.dart';
@@ -30,7 +32,7 @@ class _EventDetailPageState extends State<EventDetailPage> {
   List<GuidePlanItem> _planItems = <GuidePlanItem>[];
   bool _isSaving = false;
   bool _isGeneratingAi = false;
-  bool _enableAiThinking = false;
+  bool _enableExtraGlmSummary = true;
 
   @override
   void initState() {
@@ -129,10 +131,44 @@ class _EventDetailPageState extends State<EventDetailPage> {
             '本事件共 ${current.photoCount} 张照片',
             style: Theme.of(context).textTheme.bodySmall,
           ),
+          if (_mode == CardMode.memory) ...<Widget>[
+            const SizedBox(height: 8),
+            Row(
+              children: <Widget>[
+                FilledButton.tonalIcon(
+                  onPressed: () => _addPhotosToMemory(current.id),
+                  icon: const Icon(Icons.add_photo_alternate_outlined),
+                  label: const Text('添加照片'),
+                ),
+                const SizedBox(width: 8),
+                const Text(
+                  '长按照片可删除',
+                  style: TextStyle(fontSize: 12, color: AppTheme.textMuted),
+                ),
+              ],
+            ),
+          ],
           if (current.assetIds.isNotEmpty) ...<Widget>[
             const SizedBox(height: 12),
-            _MemoryPhotoPreviewSection(assetIds: current.assetIds),
+            _MemoryPhotoPreviewSection(
+              assetIds: current.assetIds,
+              allowRemove: _mode == CardMode.memory,
+              onRemoveAsset: (String id) =>
+                  _removePhotoFromMemory(current.id, id),
+            ),
           ],
+          const SizedBox(height: 16),
+          _EventRecordingSection(
+            isPhotoRecording: current.isPhotoRecording,
+            isTrackRecording:
+                widget.controller.isEventTrackRecording(current.id),
+            trackCount: widget.controller.tracksByEvent(current.id).length,
+            onTogglePhotoRecording: () => _toggleEventPhotoRecording(current),
+            onSyncPhotoRecordingNow: current.isPhotoRecording
+                ? () => _syncPhotoRecordingNow(current)
+                : null,
+            onToggleTrackRecording: () => _toggleEventTrackRecording(current),
+          ),
           const SizedBox(height: 16),
           if (_mode == CardMode.memory)
             Column(
@@ -149,74 +185,75 @@ class _EventDetailPageState extends State<EventDetailPage> {
                     border: OutlineInputBorder(),
                   ),
                 ),
-                const SizedBox(height: 10),
-                Row(
-                  children: <Widget>[
-                    const Text(
-                      'Thinking',
-                      style: TextStyle(
-                        color: AppTheme.textSecondary,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Switch(
-                      value: _enableAiThinking,
-                      onChanged: _isGeneratingAi
-                          ? null
-                          : (bool value) {
-                              setState(() {
-                                _enableAiThinking = value;
-                              });
-                            },
-                    ),
-                    Text(
-                      _enableAiThinking ? '已开启' : '已关闭（仅最终答案）',
-                      style: const TextStyle(color: AppTheme.textMuted),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                FilledButton.tonalIcon(
-                  onPressed:
-                      _isGeneratingAi ? null : () => _generateAiNote(current),
-                  icon: _isGeneratingAi
-                      ? const SizedBox(
-                          width: 16,
-                          height: 16,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(Icons.auto_awesome_rounded),
-                  label: Text(_isGeneratingAi ? 'AI 正在补全...' : 'AI 读图补全回忆'),
-                ),
+                if (widget.controller.aiFeaturesVisible) ...<Widget>[
+                  SwitchListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('额外调用 glm-5 总结'),
+                    subtitle: const Text('关闭后仅保留逐图解读，不做最终汇总。'),
+                    value: _enableExtraGlmSummary,
+                    onChanged: _isGeneratingAi
+                        ? null
+                        : (bool value) {
+                            setState(() {
+                              _enableExtraGlmSummary = value;
+                            });
+                          },
+                  ),
+                  const SizedBox(height: 10),
+                  Text(
+                    widget.controller.aiThinkingEnabled
+                        ? 'AI Thinking：已开启'
+                        : 'AI Thinking：已关闭（仅最终答案）',
+                    style: const TextStyle(color: AppTheme.textMuted),
+                  ),
+                  const SizedBox(height: 10),
+                  FilledButton.tonalIcon(
+                    onPressed:
+                        _isGeneratingAi ? null : () => _generateAiNote(current),
+                    icon: _isGeneratingAi
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.auto_awesome_rounded),
+                    label: Text(_isGeneratingAi ? 'AI 正在补全...' : 'AI 读图补全回忆'),
+                  ),
+                ],
               ],
             )
           else
-            _GuidePlanEditor(
-              items: _planItems,
-              onToggleDone: (String itemId, bool done) async {
-                final List<GuidePlanItem> next =
-                    _planItems.map((GuidePlanItem item) {
-                  if (item.id != itemId) {
-                    return item;
-                  }
-                  return item.copyWith(isCompleted: done);
-                }).toList();
-                await widget.controller.updateEvent(
-                  current.id,
-                  planItems: next,
-                );
-                if (mounted) {
-                  setState(() {
-                    _planItems = next;
-                  });
-                }
-              },
-              onAddItem: () => _addGuideItem(current.id),
-              onEditItem: (GuidePlanItem item) =>
-                  _editGuideItem(current.id, item),
-              onAddPhotoNote: (GuidePlanItem item) =>
-                  _addPhotoNoteToGuideItem(current.id, item),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                _GuidePlanEditor(
+                  items: _planItems,
+                  onToggleDone: (String itemId, bool done) async {
+                    final List<GuidePlanItem> next =
+                        _planItems.map((GuidePlanItem item) {
+                      if (item.id != itemId) {
+                        return item;
+                      }
+                      return item.copyWith(isCompleted: done);
+                    }).toList();
+                    await widget.controller.updateEvent(
+                      current.id,
+                      planItems: next,
+                    );
+                    if (mounted) {
+                      setState(() {
+                        _planItems = next;
+                      });
+                    }
+                  },
+                  onAddItem: () => _addGuideItem(current.id),
+                  onEditItem: (GuidePlanItem item) =>
+                      _editGuideItem(current.id, item),
+                  onAddPhotoNote: (GuidePlanItem item) =>
+                      _addPhotoNoteToGuideItem(current.id, item),
+                ),
+              ],
             ),
           const SizedBox(height: 16),
           SwitchListTile(
@@ -269,6 +306,96 @@ class _EventDetailPageState extends State<EventDetailPage> {
     );
   }
 
+  Future<void> _addPhotosToMemory(String eventId) async {
+    final List<String>? pickedIds = await showModalBottomSheet<List<String>>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (_) => const FractionallySizedBox(
+        heightFactor: 0.86,
+        child: _AssetPickerSheet(),
+      ),
+    );
+    if (pickedIds == null || pickedIds.isEmpty) {
+      return;
+    }
+    await widget.controller.addPhotosToEvent(eventId, pickedIds);
+    if (!mounted) {
+      return;
+    }
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('已添加 ${pickedIds.length} 张照片。')),
+    );
+  }
+
+  Future<void> _removePhotoFromMemory(String eventId, String assetId) async {
+    final bool? confirm = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext context) {
+        return AlertDialog(
+          title: const Text('删除照片关联'),
+          content: const Text('删除后该照片将不再出现在此卡片中。'),
+          actions: <Widget>[
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(false),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(context).pop(true),
+              child: const Text('删除'),
+            ),
+          ],
+        );
+      },
+    );
+    if (confirm != true) {
+      return;
+    }
+    await widget.controller.removePhotoFromEvent(eventId, assetId);
+  }
+
+  Future<void> _toggleEventPhotoRecording(MemoryEvent event) async {
+    if (event.isPhotoRecording) {
+      await widget.controller.finishEventPhotoRecording(event.id);
+    } else {
+      await widget.controller.startEventPhotoRecording(event.id);
+    }
+    if (!mounted) {
+      return;
+    }
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(event.isPhotoRecording
+            ? '已完成记录，本时段新增照片已自动关联。'
+            : '已开始记录，新拍照片将在完成后自动关联。'),
+      ),
+    );
+  }
+
+  Future<void> _toggleEventTrackRecording(MemoryEvent event) async {
+    final bool wasRecording = widget.controller.isEventTrackRecording(event.id);
+    await widget.controller.toggleEventTrackRecording(event.id);
+    if (!mounted) {
+      return;
+    }
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(wasRecording ? '已结束本卡片足迹记录。' : '已开始本卡片足迹记录。'),
+      ),
+    );
+  }
+
+  Future<void> _syncPhotoRecordingNow(MemoryEvent event) async {
+    final int added =
+        await widget.controller.syncEventPhotoRecordingNow(event.id);
+    if (!mounted) {
+      return;
+    }
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(added > 0 ? '已同步新增照片 $added 张。' : '暂未发现新增照片。')),
+    );
+  }
+
   Future<void> _generateAiNote(MemoryEvent event) async {
     if (event.assetIds.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -277,65 +404,163 @@ class _EventDetailPageState extends State<EventDetailPage> {
       return;
     }
 
+    final List<String>? selectedAssetIds =
+        await showModalBottomSheet<List<String>>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (_) => FractionallySizedBox(
+        heightFactor: 0.86,
+        child: _AiPhotoSelectSheet(assetIds: event.assetIds),
+      ),
+    );
+    if (selectedAssetIds == null || selectedAssetIds.isEmpty) {
+      return;
+    }
+
     setState(() {
       _isGeneratingAi = true;
     });
 
-    try {
-      final Uint8List? imageBytes = await _loadFirstAssetImage(event.assetIds);
-      if (imageBytes == null) {
-        throw StateError('未读取到可分析的照片。');
-      }
+    bool cancelled = false;
+    final ValueNotifier<_AiGenerationProgress> progressNotifier =
+        ValueNotifier<_AiGenerationProgress>(
+      _AiGenerationProgress(
+        total: selectedAssetIds.length,
+        current: 0,
+        currentAssetId: selectedAssetIds.first,
+      ),
+    );
 
-      final String generated =
-          await widget.controller.generateMemoryNoteFromImage(
-        event: event,
-        imageBytes: imageBytes,
-        existingNote: _noteController.text.trim(),
-        enableThinking: _enableAiThinking,
-      );
+    Future<void> runWorkflow() async {
+      try {
+        final List<String> perPhotoResults = <String>[];
+        for (int i = 0; i < selectedAssetIds.length; i++) {
+          if (cancelled) {
+            throw const AiRequestCancelled();
+          }
+          final String assetId = selectedAssetIds[i];
+          progressNotifier.value = progressNotifier.value.copyWith(
+            current: i,
+            currentAssetId: assetId,
+            stage: '解读第 ${i + 1}/${selectedAssetIds.length} 张照片...',
+          );
+          final Uint8List? imageBytes = await _loadAssetImage(assetId);
+          if (imageBytes == null) {
+            continue;
+          }
+          final String interpreted =
+              await widget.controller.generateMemoryNoteFromImage(
+            event: event,
+            imageBytes: imageBytes,
+            existingNote: '',
+          );
+          perPhotoResults.add(interpreted);
+          progressNotifier.value = progressNotifier.value.copyWith(
+            current: i + 1,
+            perPhotoResults: List<String>.from(perPhotoResults),
+          );
+        }
 
-      if (!mounted) {
-        return;
-      }
-      setState(() {
-        _noteController.text = generated;
-        _noteController.selection = TextSelection.collapsed(
-          offset: _noteController.text.length,
-        );
-      });
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('AI 已生成回忆文案，可继续手动调整。')),
-      );
-    } catch (error) {
-      if (!mounted) {
-        return;
-      }
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('AI 生成失败：$error')),
-      );
-    } finally {
-      if (mounted) {
+        if (perPhotoResults.isEmpty) {
+          throw StateError('没有读取到可解读的照片。');
+        }
+
+        String generated;
+        if (_enableExtraGlmSummary) {
+          progressNotifier.value = progressNotifier.value.copyWith(
+            stage: '正在用 glm-5 总结多图结果...',
+            currentAssetId: null,
+          );
+          generated =
+              await widget.controller.summarizeMemoryFromPhotoInterpretations(
+            event: event,
+            photoInterpretations: perPhotoResults,
+            existingNote: _noteController.text.trim(),
+            onReasoningChunk: (String chunk) {
+              progressNotifier.value = progressNotifier.value.copyWith(
+                thinking: '${progressNotifier.value.thinking}$chunk',
+              );
+            },
+            shouldCancel: () => cancelled,
+          );
+        } else {
+          generated = perPhotoResults.join('\n\n');
+        }
+
+        if (!mounted) {
+          return;
+        }
         setState(() {
-          _isGeneratingAi = false;
+          _noteController.text = generated;
+          _noteController.selection = TextSelection.collapsed(
+            offset: _noteController.text.length,
+          );
         });
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(_enableExtraGlmSummary
+                ? 'AI 已完成 ${perPhotoResults.length} 张照片解读并生成总结文案。'
+                : 'AI 已完成 ${perPhotoResults.length} 张照片解读。'),
+          ),
+        );
+      } on AiRequestCancelled {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('已取消 AI 解读。')),
+          );
+        }
+      } catch (error) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('AI 生成失败：$error')),
+          );
+        }
+      } finally {
+        if (mounted) {
+          Navigator.of(context, rootNavigator: true).pop();
+        }
       }
+    }
+
+    unawaited(runWorkflow());
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isDismissible: false,
+      enableDrag: false,
+      isScrollControlled: true,
+      builder: (BuildContext context) {
+        return _AiLoadingSheet(
+          progressNotifier: progressNotifier,
+          showThinking: widget.controller.aiThinkingEnabled,
+          onCancel: () {
+            cancelled = true;
+          },
+        );
+      },
+    );
+
+    progressNotifier.dispose();
+
+    if (mounted) {
+      setState(() {
+        _isGeneratingAi = false;
+      });
     }
   }
 
-  Future<Uint8List?> _loadFirstAssetImage(List<String> assetIds) async {
-    for (final String id in assetIds) {
-      final AssetEntity? asset = await AssetEntity.fromId(id);
-      if (asset == null) {
-        continue;
-      }
-      final Uint8List? data =
-          await asset.thumbnailDataWithSize(const ThumbnailSize(1280, 1280));
-      if (data != null && data.isNotEmpty) {
-        return data;
-      }
+  Future<Uint8List?> _loadAssetImage(String assetId) async {
+    final AssetEntity? asset = await AssetEntity.fromId(assetId);
+    if (asset == null) {
+      return null;
     }
-    return null;
+    final Uint8List? data =
+        await asset.thumbnailDataWithSize(const ThumbnailSize(1280, 1280));
+    if (data == null || data.isEmpty) {
+      return null;
+    }
+    return data;
   }
 
   Future<void> _addGuideItem(String eventId) async {
@@ -712,10 +937,98 @@ class _GuidePlanEditor extends StatelessWidget {
   }
 }
 
+class _EventRecordingSection extends StatelessWidget {
+  const _EventRecordingSection({
+    required this.isPhotoRecording,
+    required this.isTrackRecording,
+    required this.trackCount,
+    required this.onTogglePhotoRecording,
+    this.onSyncPhotoRecordingNow,
+    required this.onToggleTrackRecording,
+  });
+
+  final bool isPhotoRecording;
+  final bool isTrackRecording;
+  final int trackCount;
+  final VoidCallback onTogglePhotoRecording;
+  final VoidCallback? onSyncPhotoRecordingNow;
+  final VoidCallback onToggleTrackRecording;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: AppTheme.surfaceVariant.withValues(alpha: 0.28),
+        borderRadius: BorderRadius.circular(AppTheme.radiusMedium),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: FilledButton.tonalIcon(
+                  onPressed: onTogglePhotoRecording,
+                  icon: Icon(
+                    isPhotoRecording
+                        ? Icons.task_alt_rounded
+                        : Icons.fiber_manual_record_rounded,
+                  ),
+                  label: Text(isPhotoRecording ? '结束照片记录' : '开始照片记录'),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: FilledButton.tonalIcon(
+                  onPressed: onToggleTrackRecording,
+                  icon: Icon(
+                    isTrackRecording
+                        ? Icons.route_outlined
+                        : Icons.alt_route_rounded,
+                  ),
+                  label: Text(isTrackRecording ? '结束足迹记录' : '开始足迹记录'),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          if (isPhotoRecording) ...<Widget>[
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton.icon(
+                onPressed: onSyncPhotoRecordingNow,
+                icon: const Icon(Icons.sync_rounded),
+                label: const Text('立即同步本时段新照片'),
+              ),
+            ),
+            const SizedBox(height: 8),
+          ],
+          Text(
+            isPhotoRecording ? '照片记录中：本时段新增照片将在结束后自动关联到当前卡片。' : '可重复开启照片记录。',
+            style: const TextStyle(fontSize: 12, color: AppTheme.textMuted),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            isTrackRecording ? '足迹记录中：结束后会关联到当前卡片。' : '已关联足迹 $trackCount 条。',
+            style: const TextStyle(fontSize: 12, color: AppTheme.textMuted),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _MemoryPhotoPreviewSection extends StatefulWidget {
-  const _MemoryPhotoPreviewSection({required this.assetIds});
+  const _MemoryPhotoPreviewSection({
+    required this.assetIds,
+    this.allowRemove = false,
+    this.onRemoveAsset,
+  });
 
   final List<String> assetIds;
+  final bool allowRemove;
+  final ValueChanged<String>? onRemoveAsset;
 
   @override
   State<_MemoryPhotoPreviewSection> createState() =>
@@ -799,14 +1112,39 @@ class _MemoryPhotoPreviewSectionState
                         ),
                       ),
                     ),
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(10),
-                      child: Image.memory(
-                        preview.bytes,
-                        width: 92,
-                        height: 92,
-                        fit: BoxFit.cover,
-                      ),
+                    onLongPress:
+                        widget.allowRemove && widget.onRemoveAsset != null
+                            ? () => widget.onRemoveAsset!(preview.asset.id)
+                            : null,
+                    child: Stack(
+                      children: <Widget>[
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(10),
+                          child: Image.memory(
+                            preview.bytes,
+                            width: 92,
+                            height: 92,
+                            fit: BoxFit.cover,
+                          ),
+                        ),
+                        if (widget.allowRemove)
+                          Positioned(
+                            right: 4,
+                            top: 4,
+                            child: Container(
+                              decoration: BoxDecoration(
+                                color: Colors.black.withValues(alpha: 0.45),
+                                borderRadius: BorderRadius.circular(20),
+                              ),
+                              padding: const EdgeInsets.all(3),
+                              child: const Icon(
+                                Icons.delete_outline_rounded,
+                                color: Colors.white,
+                                size: 14,
+                              ),
+                            ),
+                          ),
+                      ],
                     ),
                   );
                 },
@@ -815,6 +1153,443 @@ class _MemoryPhotoPreviewSectionState
           ],
         );
       },
+    );
+  }
+}
+
+class _AssetPickerSheet extends StatefulWidget {
+  const _AssetPickerSheet();
+
+  @override
+  State<_AssetPickerSheet> createState() => _AssetPickerSheetState();
+}
+
+class _AssetPickerSheetState extends State<_AssetPickerSheet> {
+  bool _loading = true;
+  List<_AssetPreview> _previews = <_AssetPreview>[];
+  final Set<String> _selected = <String>{};
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final PermissionState permission =
+        await PhotoManager.requestPermissionExtend();
+    if (!permission.isAuth) {
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _loading = false;
+      });
+      return;
+    }
+    final List<AssetPathEntity> paths = await PhotoManager.getAssetPathList(
+      type: RequestType.image,
+      onlyAll: true,
+    );
+    if (paths.isEmpty) {
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _loading = false;
+      });
+      return;
+    }
+    final List<AssetEntity> assets =
+        await paths.first.getAssetListPaged(page: 0, size: 120);
+    final List<_AssetPreview> result = <_AssetPreview>[];
+    for (final AssetEntity asset in assets) {
+      final Uint8List? bytes =
+          await asset.thumbnailDataWithSize(const ThumbnailSize(300, 300));
+      if (bytes == null) {
+        continue;
+      }
+      result.add(_AssetPreview(asset: asset, bytes: bytes));
+    }
+    if (!mounted) {
+      return;
+    }
+    setState(() {
+      _previews = result;
+      _loading = false;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+        child: Column(
+          children: <Widget>[
+            const Text(
+              '选择照片',
+              style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16),
+            ),
+            const SizedBox(height: 10),
+            if (_loading)
+              const Expanded(
+                child: Center(child: CircularProgressIndicator()),
+              )
+            else if (_previews.isEmpty)
+              const Expanded(
+                child: Center(child: Text('未读取到可添加的照片。')),
+              )
+            else
+              Expanded(
+                child: GridView.builder(
+                  itemCount: _previews.length,
+                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: 4,
+                    crossAxisSpacing: 8,
+                    mainAxisSpacing: 8,
+                  ),
+                  itemBuilder: (BuildContext context, int index) {
+                    final _AssetPreview preview = _previews[index];
+                    final bool selected = _selected.contains(preview.asset.id);
+                    return GestureDetector(
+                      onTap: () {
+                        setState(() {
+                          if (selected) {
+                            _selected.remove(preview.asset.id);
+                          } else {
+                            _selected.add(preview.asset.id);
+                          }
+                        });
+                      },
+                      child: Stack(
+                        children: <Widget>[
+                          Positioned.fill(
+                            child: ClipRRect(
+                              borderRadius: BorderRadius.circular(8),
+                              child: Image.memory(preview.bytes,
+                                  fit: BoxFit.cover),
+                            ),
+                          ),
+                          if (selected)
+                            Positioned.fill(
+                              child: Container(
+                                decoration: BoxDecoration(
+                                  color:
+                                      AppTheme.primary.withValues(alpha: 0.35),
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(
+                                    color: AppTheme.primary,
+                                    width: 2,
+                                  ),
+                                ),
+                                child: const Center(
+                                  child: Icon(Icons.check_circle,
+                                      color: Colors.white),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    );
+                  },
+                ),
+              ),
+            const SizedBox(height: 10),
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton(
+                onPressed: _selected.isEmpty
+                    ? null
+                    : () => Navigator.of(context).pop(_selected.toList()),
+                child: Text('添加 ${_selected.length} 张照片'),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _AiPhotoSelectSheet extends StatefulWidget {
+  const _AiPhotoSelectSheet({required this.assetIds});
+
+  final List<String> assetIds;
+
+  @override
+  State<_AiPhotoSelectSheet> createState() => _AiPhotoSelectSheetState();
+}
+
+class _AiPhotoSelectSheetState extends State<_AiPhotoSelectSheet> {
+  bool _loading = true;
+  List<_AssetPreview> _previews = <_AssetPreview>[];
+  late final Set<String> _selected;
+
+  @override
+  void initState() {
+    super.initState();
+    _selected = widget.assetIds.toSet();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final List<_AssetPreview> result = <_AssetPreview>[];
+    for (final String assetId in widget.assetIds) {
+      final AssetEntity? asset = await AssetEntity.fromId(assetId);
+      if (asset == null) {
+        continue;
+      }
+      final Uint8List? bytes =
+          await asset.thumbnailDataWithSize(const ThumbnailSize(300, 300));
+      if (bytes == null || bytes.isEmpty) {
+        continue;
+      }
+      result.add(_AssetPreview(asset: asset, bytes: bytes));
+    }
+    if (!mounted) {
+      return;
+    }
+    setState(() {
+      _previews = result;
+      _loading = false;
+      _selected
+          .removeWhere((String id) => !_previews.any((p) => p.asset.id == id));
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+        child: Column(
+          children: <Widget>[
+            const Text(
+              '选择用于 AI 解读的照片',
+              style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16),
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: <Widget>[
+                TextButton(
+                  onPressed: _loading
+                      ? null
+                      : () {
+                          setState(() {
+                            _selected
+                              ..clear()
+                              ..addAll(_previews.map((p) => p.asset.id));
+                          });
+                        },
+                  child: const Text('全选'),
+                ),
+                const SizedBox(width: 8),
+                TextButton(
+                  onPressed: _loading
+                      ? null
+                      : () {
+                          setState(() {
+                            _selected.clear();
+                          });
+                        },
+                  child: const Text('清空'),
+                ),
+                const Spacer(),
+                Text('已选 ${_selected.length} 张'),
+              ],
+            ),
+            if (_loading)
+              const Expanded(child: Center(child: CircularProgressIndicator()))
+            else if (_previews.isEmpty)
+              const Expanded(child: Center(child: Text('未读取到可分析的照片。')))
+            else
+              Expanded(
+                child: GridView.builder(
+                  itemCount: _previews.length,
+                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: 4,
+                    crossAxisSpacing: 8,
+                    mainAxisSpacing: 8,
+                  ),
+                  itemBuilder: (BuildContext context, int index) {
+                    final _AssetPreview preview = _previews[index];
+                    final bool selected = _selected.contains(preview.asset.id);
+                    return GestureDetector(
+                      onTap: () {
+                        setState(() {
+                          if (selected) {
+                            _selected.remove(preview.asset.id);
+                          } else {
+                            _selected.add(preview.asset.id);
+                          }
+                        });
+                      },
+                      child: Stack(
+                        children: <Widget>[
+                          Positioned.fill(
+                            child: ClipRRect(
+                              borderRadius: BorderRadius.circular(8),
+                              child: Image.memory(preview.bytes,
+                                  fit: BoxFit.cover),
+                            ),
+                          ),
+                          if (selected)
+                            Positioned.fill(
+                              child: Container(
+                                decoration: BoxDecoration(
+                                  color:
+                                      AppTheme.primary.withValues(alpha: 0.35),
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(
+                                    color: AppTheme.primary,
+                                    width: 2,
+                                  ),
+                                ),
+                                child: const Center(
+                                  child: Icon(Icons.check_circle,
+                                      color: Colors.white),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    );
+                  },
+                ),
+              ),
+            const SizedBox(height: 10),
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton(
+                onPressed: _selected.isEmpty
+                    ? null
+                    : () => Navigator.of(context).pop(_selected.toList()),
+                child: const Text('开始解读'),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _AiGenerationProgress {
+  const _AiGenerationProgress({
+    required this.total,
+    required this.current,
+    required this.currentAssetId,
+    this.stage = '准备中...',
+    this.thinking = '',
+    this.perPhotoResults = const <String>[],
+  });
+
+  final int total;
+  final int current;
+  final String? currentAssetId;
+  final String stage;
+  final String thinking;
+  final List<String> perPhotoResults;
+
+  _AiGenerationProgress copyWith({
+    int? total,
+    int? current,
+    Object? currentAssetId = _noChange,
+    String? stage,
+    String? thinking,
+    List<String>? perPhotoResults,
+  }) {
+    return _AiGenerationProgress(
+      total: total ?? this.total,
+      current: current ?? this.current,
+      currentAssetId: identical(currentAssetId, _noChange)
+          ? this.currentAssetId
+          : currentAssetId as String?,
+      stage: stage ?? this.stage,
+      thinking: thinking ?? this.thinking,
+      perPhotoResults: perPhotoResults ?? this.perPhotoResults,
+    );
+  }
+}
+
+const Object _noChange = Object();
+
+class _AiLoadingSheet extends StatelessWidget {
+  const _AiLoadingSheet({
+    required this.progressNotifier,
+    required this.showThinking,
+    required this.onCancel,
+  });
+
+  final ValueNotifier<_AiGenerationProgress> progressNotifier;
+  final bool showThinking;
+  final VoidCallback onCancel;
+
+  @override
+  Widget build(BuildContext context) {
+    return SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+        child: ValueListenableBuilder<_AiGenerationProgress>(
+          valueListenable: progressNotifier,
+          builder: (BuildContext context, _AiGenerationProgress progress,
+              Widget? _) {
+            final double ratio = progress.total == 0
+                ? 0
+                : (progress.current / progress.total).clamp(0, 1);
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                const Text(
+                  'AI 正在解读照片',
+                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+                ),
+                const SizedBox(height: 10),
+                LinearProgressIndicator(value: ratio),
+                const SizedBox(height: 8),
+                Text(
+                    '${progress.stage}（${progress.current}/${progress.total}）'),
+                const SizedBox(height: 8),
+                Text('已临时保存 ${progress.perPhotoResults.length} 张照片解读结果'),
+                if (showThinking) ...<Widget>[
+                  const SizedBox(height: 10),
+                  const Text('Thinking 流：',
+                      style: TextStyle(fontWeight: FontWeight.w600)),
+                  const SizedBox(height: 6),
+                  Container(
+                    constraints: const BoxConstraints(maxHeight: 180),
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: AppTheme.surfaceVariant.withValues(alpha: 0.35),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: SingleChildScrollView(
+                      child: Text(
+                        progress.thinking.isEmpty
+                            ? '等待模型思考中...'
+                            : progress.thinking,
+                        style: const TextStyle(fontSize: 12),
+                      ),
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 12),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton.tonalIcon(
+                    onPressed: onCancel,
+                    icon: const Icon(Icons.stop_circle_outlined),
+                    label: const Text('取消解读'),
+                  ),
+                ),
+              ],
+            );
+          },
+        ),
+      ),
     );
   }
 }

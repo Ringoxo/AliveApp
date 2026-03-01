@@ -287,7 +287,8 @@ class _HomeShellState extends State<HomeShell> {
                   title: '新建攻略卡',
                   subtitle: '用于规划景点、美食与行程清单',
                   onTap: () async {
-                    await widget.controller.createGuideEvent();
+                    final MemoryEvent created =
+                        await widget.controller.createGuideEvent();
                     if (context.mounted) {
                       Navigator.of(context).pop();
                     }
@@ -295,6 +296,7 @@ class _HomeShellState extends State<HomeShell> {
                       setState(() {
                         _currentIndex = 0;
                       });
+                      await _openCreatedEvent(created);
                     }
                   },
                 ),
@@ -305,7 +307,8 @@ class _HomeShellState extends State<HomeShell> {
                   title: '新建回忆卡',
                   subtitle: '用于记录旅行回忆与照片故事',
                   onTap: () async {
-                    await widget.controller.createMemoryEvent();
+                    final MemoryEvent created =
+                        await widget.controller.createMemoryEvent();
                     if (context.mounted) {
                       Navigator.of(context).pop();
                     }
@@ -313,6 +316,7 @@ class _HomeShellState extends State<HomeShell> {
                       setState(() {
                         _currentIndex = 0;
                       });
+                      await _openCreatedEvent(created);
                     }
                   },
                 ),
@@ -338,6 +342,17 @@ class _HomeShellState extends State<HomeShell> {
           ),
         );
       },
+    );
+  }
+
+  Future<void> _openCreatedEvent(MemoryEvent event) async {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (BuildContext context) => EventDetailPage(
+          controller: widget.controller,
+          event: event,
+        ),
+      ),
     );
   }
 
@@ -377,6 +392,26 @@ class _HomeShellState extends State<HomeShell> {
                       widget.controller.setRecommendLocalOnly(value);
                     },
                   ),
+                  SwitchListTile(
+                    title: const Text('显示 AI 功能'),
+                    subtitle: const Text('关闭后将隐藏 AI 入口（回忆补全、聊天测试等）。'),
+                    value: widget.controller.aiFeaturesVisible,
+                    onChanged: (bool value) {
+                      widget.controller.setAiVisible(value);
+                      modalSetState(() {});
+                    },
+                  ),
+                  SwitchListTile(
+                    title: const Text('AI Thinking 模式'),
+                    subtitle: const Text('开启后会显示思考过程流，最终仅使用答案内容。'),
+                    value: widget.controller.aiThinkingEnabled,
+                    onChanged: widget.controller.aiFeaturesVisible
+                        ? (bool value) {
+                            widget.controller.setAiThinkingEnabled(value);
+                            modalSetState(() {});
+                          }
+                        : null,
+                  ),
                   const SizedBox(height: 6),
                   TextField(
                     controller: apiKeyController,
@@ -404,15 +439,17 @@ class _HomeShellState extends State<HomeShell> {
                   SizedBox(
                     width: double.infinity,
                     child: FilledButton.tonal(
-                      onPressed: () {
-                        Navigator.of(context).pop();
-                        Navigator.of(this.context).push(
-                          MaterialPageRoute<void>(
-                            builder: (_) =>
-                                AiChatTestPage(controller: widget.controller),
-                          ),
-                        );
-                      },
+                      onPressed: widget.controller.aiFeaturesVisible
+                          ? () {
+                              Navigator.of(context).pop();
+                              Navigator.of(this.context).push(
+                                MaterialPageRoute<void>(
+                                  builder: (_) => AiChatTestPage(
+                                      controller: widget.controller),
+                                ),
+                              );
+                            }
+                          : null,
                       child: const Text('打开 AI 聊天测试页'),
                     ),
                   ),
@@ -467,8 +504,9 @@ class _BottomBarWithCreate extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return SafeArea(
+      top: false,
       child: Container(
-        margin: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+        margin: const EdgeInsets.fromLTRB(16, 0, 16, 0),
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
         decoration: BoxDecoration(
           color: AppTheme.surface,
@@ -1042,11 +1080,58 @@ class _MemoriesPageState extends State<MemoriesPage> {
             child: Center(child: Text('没有符合条件的卡片，试试调整筛选或搜索词。')),
           ),
         for (final MemoryEvent event in events)
-          EventCard(
-            event: event,
-            onTap: () => _openEvent(context, event),
+          Dismissible(
+            key: ValueKey<String>(event.id),
+            direction: DismissDirection.endToStart,
+            background: Container(
+              margin: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+              decoration: BoxDecoration(
+                color: Colors.red.withValues(alpha: 0.14),
+                borderRadius: BorderRadius.circular(AppTheme.radiusLarge),
+              ),
+              alignment: Alignment.centerRight,
+              padding: const EdgeInsets.symmetric(horizontal: 20),
+              child: const Icon(Icons.delete_outline_rounded,
+                  color: Colors.red, size: 22),
+            ),
+            confirmDismiss: (_) => _confirmDeleteEvent(context, event),
+            onDismissed: (_) async {
+              await widget.controller.deleteEvent(event.id);
+              if (!context.mounted) {
+                return;
+              }
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(content: Text('已删除「${event.title}」')),
+              );
+            },
+            child: EventCard(
+              event: event,
+              onTap: () => _openEvent(context, event),
+            ),
           ),
       ],
+    );
+  }
+
+  Future<bool?> _confirmDeleteEvent(BuildContext context, MemoryEvent event) {
+    return showDialog<bool>(
+      context: context,
+      builder: (BuildContext context) {
+        return AlertDialog(
+          title: const Text('删除卡片'),
+          content: Text('确定删除「${event.title}」吗？此操作不可撤销。'),
+          actions: <Widget>[
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(false),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(context).pop(true),
+              child: const Text('删除'),
+            ),
+          ],
+        );
+      },
     );
   }
 

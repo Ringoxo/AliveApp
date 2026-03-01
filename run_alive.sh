@@ -40,8 +40,12 @@ acquire_single_instance_lock() {
     local existing_pid=""
     existing_pid="$(cat "$LOCK_FILE" 2>/dev/null || true)"
     if [ -n "$existing_pid" ] && kill -0 "$existing_pid" 2>/dev/null; then
-      echo "已有运行中的 ${name}（PID: ${existing_pid}）。请先结束后再重试。" >&2
-      exit 1
+      echo "检测到运行中的 ${name}（PID: ${existing_pid}），正在自动结束旧进程..." >&2
+      kill "$existing_pid" 2>/dev/null || true
+      sleep 1
+      if kill -0 "$existing_pid" 2>/dev/null; then
+        kill -9 "$existing_pid" 2>/dev/null || true
+      fi
     fi
     rm -f "$LOCK_FILE"
   fi
@@ -52,10 +56,24 @@ acquire_single_instance_lock() {
 
 assert_no_existing_ios_run() {
   local device_id="$1"
-  if pgrep -af "flutter_tools.snapshot run -d ${device_id}" >/dev/null 2>&1; then
-    echo "检测到该设备已有 flutter run 会话（${device_id}），为避免并发卡死，本次已取消。" >&2
-    echo "可先执行：pkill -f \"flutter_tools.snapshot run -d ${device_id}\"" >&2
-    exit 1
+  local existing_pids
+  existing_pids="$(pgrep -f "flutter_tools.snapshot run -d ${device_id}" || true)"
+  if [ -n "$existing_pids" ]; then
+    echo "检测到该设备已有 flutter run 会话（${device_id}），正在自动结束旧进程..." >&2
+    while IFS= read -r pid; do
+      if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+        kill "$pid" 2>/dev/null || true
+      fi
+    done <<<"$existing_pids"
+    sleep 1
+    existing_pids="$(pgrep -f "flutter_tools.snapshot run -d ${device_id}" || true)"
+    if [ -n "$existing_pids" ]; then
+      while IFS= read -r pid; do
+        if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+          kill -9 "$pid" 2>/dev/null || true
+        fi
+      done <<<"$existing_pids"
+    fi
   fi
 }
 
@@ -104,6 +122,28 @@ for item in devices:
         print(item.get("id", ""))
         break
 '
+}
+
+is_ios_emulator_device_id() {
+  local device_id="$1"
+  "$FLUTTER_BIN" devices --machine 2>/dev/null | python3 -c '
+import json
+import sys
+
+target = sys.argv[1]
+try:
+    devices = json.load(sys.stdin)
+except Exception:
+    print("0")
+    raise SystemExit(0)
+
+for item in devices:
+    if item.get("id") == target and item.get("targetPlatform") == "ios":
+        print("1" if item.get("emulator", False) else "0")
+        raise SystemExit(0)
+
+print("0")
+' "$device_id"
 }
 
 build_amap_define_args() {
@@ -181,13 +221,22 @@ ensure_device_ready() {
 run_ios_foreground() {
   local device_id
   local mode_flag
+  local effective_mode="${FLUTTER_BUILD_MODE}"
   acquire_single_instance_lock "alive-ios"
   device_id="$(ensure_device_ready "ios")"
   assert_no_existing_ios_run "$device_id"
   build_amap_define_args
-  mode_flag="$(build_mode_flag)"
-  echo "启动 iOS（${device_id}，模式：${FLUTTER_BUILD_MODE}）..."
-  "$FLUTTER_BIN" run "$mode_flag" -d "${device_id}" "${AMAP_DEFINE_ARGS[@]}"
+  if [ "$FLUTTER_BUILD_MODE" = "release" ] && [ "$(is_ios_emulator_device_id "$device_id")" = "1" ]; then
+    effective_mode="debug"
+    echo "iOS 模拟器不支持 release，已自动切换为 debug 模式启动。" >&2
+  fi
+  mode_flag="$(FLUTTER_BUILD_MODE="$effective_mode" build_mode_flag)"
+  echo "启动 iOS（${device_id}，模式：${effective_mode}）..."
+  if [ "${#AMAP_DEFINE_ARGS[@]}" -gt 0 ]; then
+    "$FLUTTER_BIN" run "$mode_flag" -d "${device_id}" "${AMAP_DEFINE_ARGS[@]}"
+  else
+    "$FLUTTER_BIN" run "$mode_flag" -d "${device_id}"
+  fi
 }
 
 run_ios_real_foreground() {
@@ -209,7 +258,11 @@ run_ios_real_foreground() {
   build_amap_define_args
   mode_flag="$(build_mode_flag)"
   echo "启动 iOS 真机（${device_id}，模式：${FLUTTER_BUILD_MODE}）..."
-  "$FLUTTER_BIN" run "$mode_flag" -d "${device_id}" "${AMAP_DEFINE_ARGS[@]}"
+  if [ "${#AMAP_DEFINE_ARGS[@]}" -gt 0 ]; then
+    "$FLUTTER_BIN" run "$mode_flag" -d "${device_id}" "${AMAP_DEFINE_ARGS[@]}"
+  else
+    "$FLUTTER_BIN" run "$mode_flag" -d "${device_id}"
+  fi
 }
 
 run_android_foreground() {
@@ -219,7 +272,11 @@ run_android_foreground() {
   build_amap_define_args
   mode_flag="$(build_mode_flag)"
   echo "启动 Android（${device_id}，模式：${FLUTTER_BUILD_MODE}）..."
-  "$FLUTTER_BIN" run "$mode_flag" -d "${device_id}" "${AMAP_DEFINE_ARGS[@]}"
+  if [ "${#AMAP_DEFINE_ARGS[@]}" -gt 0 ]; then
+    "$FLUTTER_BIN" run "$mode_flag" -d "${device_id}" "${AMAP_DEFINE_ARGS[@]}"
+  else
+    "$FLUTTER_BIN" run "$mode_flag" -d "${device_id}"
+  fi
 }
 
 run_both_background() {
@@ -233,13 +290,21 @@ run_both_background() {
   build_amap_define_args
 
   echo "后台启动 iOS（${ios_device_id}，模式：${FLUTTER_BUILD_MODE}）... 日志：${IOS_LOG}"
-  nohup "$FLUTTER_BIN" run "$mode_flag" -d "${ios_device_id}" "${AMAP_DEFINE_ARGS[@]}" >"${IOS_LOG}" 2>&1 &
+  if [ "${#AMAP_DEFINE_ARGS[@]}" -gt 0 ]; then
+    nohup "$FLUTTER_BIN" run "$mode_flag" -d "${ios_device_id}" "${AMAP_DEFINE_ARGS[@]}" >"${IOS_LOG}" 2>&1 &
+  else
+    nohup "$FLUTTER_BIN" run "$mode_flag" -d "${ios_device_id}" >"${IOS_LOG}" 2>&1 &
+  fi
   local ios_pid=$!
 
   sleep 8
 
   echo "后台启动 Android（${android_device_id}，模式：${FLUTTER_BUILD_MODE}）... 日志：${ANDROID_LOG}"
-  nohup "$FLUTTER_BIN" run "$mode_flag" -d "${android_device_id}" "${AMAP_DEFINE_ARGS[@]}" >"${ANDROID_LOG}" 2>&1 &
+  if [ "${#AMAP_DEFINE_ARGS[@]}" -gt 0 ]; then
+    nohup "$FLUTTER_BIN" run "$mode_flag" -d "${android_device_id}" "${AMAP_DEFINE_ARGS[@]}" >"${ANDROID_LOG}" 2>&1 &
+  else
+    nohup "$FLUTTER_BIN" run "$mode_flag" -d "${android_device_id}" >"${ANDROID_LOG}" 2>&1 &
+  fi
   local android_pid=$!
 
   echo "已启动双端。"

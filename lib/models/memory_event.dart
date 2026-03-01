@@ -73,12 +73,18 @@ class MemoryEvent {
     this.centerLat,
     this.centerLng,
     List<String>? assetIds,
+    List<String>? autoExcludedAssetIds,
+    List<String>? manualAssetIds,
     this.cardMode = CardMode.memory,
     List<GuidePlanItem>? planItems,
+    this.isPhotoRecording = false,
+    this.photoRecordingStartedAt,
     this.note = '',
     this.isFavorite = false,
     this.lastEditedAt,
   })  : assetIds = assetIds ?? <String>[],
+        autoExcludedAssetIds = autoExcludedAssetIds ?? <String>[],
+        manualAssetIds = manualAssetIds ?? <String>[],
         planItems = planItems ?? <GuidePlanItem>[];
 
   final String id;
@@ -91,8 +97,12 @@ class MemoryEvent {
   final double? centerLat;
   final double? centerLng;
   final List<String> assetIds;
+  final List<String> autoExcludedAssetIds;
+  final List<String> manualAssetIds;
   final CardMode cardMode;
   final List<GuidePlanItem> planItems;
+  final bool isPhotoRecording;
+  final DateTime? photoRecordingStartedAt;
   final String note;
   final bool isFavorite;
   final DateTime? lastEditedAt;
@@ -109,8 +119,13 @@ class MemoryEvent {
     double? centerLat,
     double? centerLng,
     List<String>? assetIds,
+    List<String>? autoExcludedAssetIds,
+    List<String>? manualAssetIds,
     CardMode? cardMode,
     List<GuidePlanItem>? planItems,
+    bool? isPhotoRecording,
+    DateTime? photoRecordingStartedAt,
+    bool clearPhotoRecordingStartedAt = false,
     String? note,
     bool? isFavorite,
     DateTime? lastEditedAt,
@@ -126,8 +141,14 @@ class MemoryEvent {
       centerLat: centerLat ?? this.centerLat,
       centerLng: centerLng ?? this.centerLng,
       assetIds: assetIds ?? this.assetIds,
+      autoExcludedAssetIds: autoExcludedAssetIds ?? this.autoExcludedAssetIds,
+      manualAssetIds: manualAssetIds ?? this.manualAssetIds,
       cardMode: cardMode ?? this.cardMode,
       planItems: planItems ?? this.planItems,
+      isPhotoRecording: isPhotoRecording ?? this.isPhotoRecording,
+      photoRecordingStartedAt: clearPhotoRecordingStartedAt
+          ? null
+          : (photoRecordingStartedAt ?? this.photoRecordingStartedAt),
       note: note ?? this.note,
       isFavorite: isFavorite ?? this.isFavorite,
       lastEditedAt: lastEditedAt ?? this.lastEditedAt,
@@ -146,9 +167,13 @@ class MemoryEvent {
       'centerLat': centerLat,
       'centerLng': centerLng,
       'assetIds': assetIds,
+      'autoExcludedAssetIds': autoExcludedAssetIds,
+      'manualAssetIds': manualAssetIds,
       'cardMode': cardMode.name,
       'planItems':
           planItems.map((GuidePlanItem item) => item.toJson()).toList(),
+      'isPhotoRecording': isPhotoRecording,
+      'photoRecordingStartedAt': photoRecordingStartedAt?.toIso8601String(),
       'note': note,
       'isFavorite': isFavorite,
       'lastEditedAt': lastEditedAt?.toIso8601String(),
@@ -170,6 +195,13 @@ class MemoryEvent {
       assetIds: (json['assetIds'] as List<dynamic>? ?? <dynamic>[])
           .map((dynamic id) => id.toString())
           .toList(),
+      autoExcludedAssetIds:
+          (json['autoExcludedAssetIds'] as List<dynamic>? ?? <dynamic>[])
+              .map((dynamic id) => id.toString())
+              .toList(),
+      manualAssetIds: (json['manualAssetIds'] as List<dynamic>? ?? <dynamic>[])
+          .map((dynamic id) => id.toString())
+          .toList(),
       cardMode: json['cardMode'] == null
           ? CardMode.memory
           : CardMode.values.byName(json['cardMode'] as String),
@@ -180,6 +212,10 @@ class MemoryEvent {
           )
           .toList(),
       note: (json['note'] as String?) ?? '',
+      isPhotoRecording: (json['isPhotoRecording'] as bool?) ?? false,
+      photoRecordingStartedAt: json['photoRecordingStartedAt'] != null
+          ? DateTime.parse(json['photoRecordingStartedAt'] as String)
+          : null,
       isFavorite: (json['isFavorite'] as bool?) ?? false,
       lastEditedAt: json['lastEditedAt'] != null
           ? DateTime.parse(json['lastEditedAt'] as String)
